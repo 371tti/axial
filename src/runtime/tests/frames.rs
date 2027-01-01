@@ -180,8 +180,38 @@ fn same_size_viewports_keep_independent_pixels_and_damage() -> Result<()> {
         [0., 0., 2., 2.],
         Content::Solid([1., 0., 0., 1.]),
     )];
-    let a = CaptureSource::Virtual(1);
-    let b = CaptureSource::Virtual(2);
+    // Hotplug between two remote views. Output indices and viewport IDs
+    // diverge, and locking must hide both displays without hiding the peers.
+    let mut add = |name: &str, icon| -> Result<_> {
+        let view = server.desktop.prepare_viewport(
+            &server.renderer,
+            name.into(),
+            size,
+            icon,
+            server.wm.label_style(),
+        )?;
+        Ok(if matches!(icon, ViewportIcon::Physical) {
+            server.desktop.insert_output(view)
+        } else {
+            server.desktop.insert_viewport(view)
+        })
+    };
+    let left = add("left", ViewportIcon::Remote)?;
+    let output = add("DP-6", ViewportIcon::Physical)?;
+    let right = add("right", ViewportIcon::Remote)?;
+    assert_eq!(
+        server.desktop.capture_source(output),
+        CaptureSource::Physical(1)
+    );
+    assert!(
+        server
+            .desktop
+            .accessible_views(true)
+            .map(|(id, _)| id)
+            .eq([left, right])
+    );
+    let a = server.desktop.capture_source(left);
+    let b = server.desktop.capture_source(right);
     let first = server.offscreen_target(a, size)?;
     let original = server
         .renderer

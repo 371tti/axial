@@ -139,32 +139,40 @@ fn edited_yaml(source: &str, current: &Config, next: &Config) -> Result<String, 
     Ok(output)
 }
 
-pub fn update(
-    validate: impl FnOnce(&Path) -> Result<(), Box<dyn Error>>,
-    path: &Path,
-    change: Option<(Config, Config)>,
-) -> Result<Config, Box<dyn Error>> {
-    let source = read(path)?;
+/// Load editable values, preserving relative shader paths as written.
+pub fn load(path: &Path) -> Result<Config, Box<dyn Error>> {
+    parse(&read(path)?)
+}
+
+fn parse(source: &str) -> Result<Config, Box<dyn Error>> {
     let current: Config = if source.is_empty() {
         Config::default()
     } else {
-        serde_saphyr::from_str(&source)?
+        serde_saphyr::from_str(source)?
     };
     current.validate_colors()?;
     current.animation.validate()?;
     current.mcp_defaults.validate()?;
     crate::validate_physical_seats(&current.physical_seats)?;
+    Ok(current)
+}
 
-    let Some((original, next)) = change else {
-        return Ok(current);
-    };
-    if original != current {
+/// Apply the changes since `original` to the latest YAML, preserving comments.
+/// Validate the temporary file in the target directory before replacing the original.
+pub fn save(
+    path: &Path,
+    original: &Config,
+    next: &Config,
+    validate: impl FnOnce(&Path) -> Result<(), Box<dyn Error>>,
+) -> Result<(), Box<dyn Error>> {
+    let source = read(path)?;
+    if *original != parse(&source)? {
         return Err("Settings changed on disk. Reload before saving.".into());
     }
-    if current == next {
-        return Ok(current);
+    if original == next {
+        return Ok(());
     }
-    let output = edited_yaml(&source, &current, &next)?;
+    let output = edited_yaml(&source, original, next)?;
     let path = if path.is_symlink() {
         path.canonicalize()?
     } else {
@@ -181,7 +189,7 @@ pub fn update(
         return Err("Configuration changed on disk. Reload before saving.".into());
     }
     temp.persist(path)?;
-    Ok(next)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -218,14 +226,10 @@ fn edits_during_validation_preserve_new_comments() -> Result<(), Box<dyn Error>>
         ..current.clone()
     };
     let external = "mcp: true # added during validation\n";
-    let result = update(
-        |_| {
-            fs::write(&path, external)?;
-            Ok(())
-        },
-        &path,
-        Some((current, next)),
-    );
+    let result = save(&path, &current, &next, |_| {
+        fs::write(&path, external)?;
+        Ok(())
+    });
     assert!(result.is_err());
     assert_eq!(fs::read_to_string(&path)?, external);
     Ok(())

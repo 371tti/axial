@@ -64,13 +64,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         )?;
         let rect = axial_management::Rect::new(origin, size).ok_or("viewport outside World")?;
         self.control.add_output(&view.name, mode)?;
-        let viewport = self.desktop.insert_viewport(view);
+        let viewport = self.desktop.insert_output(view);
         self.management.changed = true;
         self.wm.set_viewport(viewport, rect);
-        self.desktop.outputs.push(crate::desktop::DisplayBinding {
-            viewport,
-            connected: true,
-        });
         screens.push(Screen::new(mode, targets));
         Ok(())
     }

@@ -1,8 +1,40 @@
 use super::*;
 use axial_config::appearance::Appearance;
-use std::{path::Path, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
-type Update = Rc<dyn Fn(Edit) -> Result<Preferences, String>>;
+#[derive(Clone, Copy)]
+pub(super) enum Source {
+    File(Signal<PathBuf>),
+    Sample(Signal<Rc<Preferences>>),
+}
+
+impl Source {
+    pub fn path(self) -> Option<PathBuf> {
+        match self {
+            Self::File(path) => Some(path.get_untracked()),
+            Self::Sample(_) => None,
+        }
+    }
+
+    fn load(self) -> Result<Rc<Preferences>, String> {
+        match self {
+            Self::File(path) => edit::load(&path.get_untracked())
+                .map(Rc::new)
+                .map_err(|e| e.to_string()),
+            Self::Sample(sample) => Ok(sample.get_untracked()),
+        }
+    }
+
+    fn save(self, base: &Preferences, next: &Rc<Preferences>) -> Result<(), String> {
+        match self {
+            Self::File(path) => save_file(&path.get_untracked(), base, next),
+            Self::Sample(sample) => {
+                sample.set(next.clone());
+                Ok(())
+            }
+        }
+    }
+}
 
 // The disk snapshot only advances on successful validation and atomic replacement.
 #[derive(Clone, Copy)]
@@ -13,32 +45,26 @@ pub(super) struct Draft {
     pub defaults: Signal<Rc<Preferences>>,
     pub message: Signal<String>,
     pub failed: Signal<bool>,
-    pub path: Signal<Option<PathBuf>>,
+    pub source: Source,
     staged: bool,
-    edit: Signal<Update>,
 }
 
 impl Draft {
-    pub fn new(
-        defaults: Preferences,
-        edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
-        path: Option<&Path>,
-    ) -> Self {
+    pub fn new(source: Source) -> Self {
         let values = signal(None);
         let state = Self {
             base: signal(None),
             palette: Self::palette(values),
             values,
-            defaults: signal(Rc::new(defaults)),
+            defaults: signal(Rc::default()),
             message: signal(String::new()),
             failed: signal(false),
-            path: signal(path.map(Path::to_owned)),
+            source,
             staged: false,
-            edit: signal(Rc::new(edit)),
         };
         state.reload(true);
-        if let Some(path) = path {
-            if let Err(error) = watch(path, state) {
+        if let Some(path) = source.path() {
+            if let Err(error) = watch(&path, state) {
                 state.message.set(format!("Cannot watch file. {error}"));
             }
             on_close_request(move |event| {
@@ -153,6 +179,11 @@ impl Draft {
         self.values.set(Some(next));
     }
 
+    pub fn fail(self, error: String) {
+        self.failed.set(true);
+        self.message.set(error);
+    }
+
     pub fn save(self) -> bool {
         let (Some(base), Some(next)) = (self.base.get_untracked(), self.values.get_untracked())
         else {
@@ -161,51 +192,38 @@ impl Draft {
         if base == next {
             return true;
         }
-        match self.edit.get_untracked()(Some(((*base).clone(), (*next).clone()))) {
-            Ok(_) => {
-                self.base.set(Some(next));
-                self.failed.set(false);
-                self.message.set("Saved to config.yaml".into());
-                true
-            }
-            Err(error) => {
-                self.failed.set(true);
-                self.message.set(error);
-                false
-            }
+        if let Err(error) = self.source.save(&base, &next) {
+            self.fail(error);
+            return false;
         }
+        self.base.set(Some(next));
+        self.failed.set(false);
+        self.message.set("Saved to config.yaml".into());
+        true
     }
 
     pub fn reload(self, discard: bool) {
-        match self.edit.get_untracked()(None) {
-            Ok(prefs) => {
-                let disk = Some(Rc::new(prefs));
-                if !discard {
-                    let base = self.base.get_untracked();
-                    if disk == base && !self.failed.get_untracked() {
-                        return;
-                    }
-                    if base != self.values.get_untracked() {
-                        self.failed.set(true);
-                        return self
-                            .message
-                            .set("File changed. Discard edits to load the new settings.".into());
-                    }
-                }
-                self.failed.set(false);
-                self.base.set(disk.clone());
-                self.values.set_if_changed(disk);
-                self.message.set(if discard {
-                    String::new()
-                } else {
-                    "Updated from disk".into()
-                });
+        let disk = match self.source.load() {
+            Ok(prefs) => Some(prefs),
+            Err(error) => return self.fail(error),
+        };
+        if !discard {
+            let base = self.base.get_untracked();
+            if disk == base && !self.failed.get_untracked() {
+                return;
             }
-            Err(error) => {
-                self.failed.set(true);
-                self.message.set(error);
+            if base != self.values.get_untracked() {
+                return self.fail("File changed. Discard edits to load the new settings.".into());
             }
         }
+        self.failed.set(false);
+        self.base.set(disk.clone());
+        self.values.set_if_changed(disk);
+        self.message.set(if discard {
+            String::new()
+        } else {
+            "Updated from disk".into()
+        });
     }
 }
 
@@ -257,20 +275,21 @@ fn watch(path: &Path, state: Draft) -> Result<(), Box<dyn std::error::Error>> {
 #[test]
 fn a_trial_is_isolated_from_live_saves_and_can_be_cancelled() {
     let (_, owner) = create_root(|| {
-        let live = Draft::new(
-            Preferences::default(),
-            |change| {
-                assert!(change.is_none(), "a cancelled trial must not write to disk");
-                Ok(Preferences::default())
-            },
-            None,
-        );
+        let sample = signal(Rc::default());
+        let live = Draft::new(Source::Sample(sample));
         let trial = live.stage();
+        let external = Rc::new(Preferences {
+            window_corner_radius: 2,
+            ..Preferences::default()
+        });
+        sample.set(external.clone());
         trial.change(|p| p.client_scheduling = axial_config::ClientScheduling::Hybrid);
         assert!(live.save());
+        assert_eq!(sample.get(), external);
         trial.reset();
         assert_eq!(trial.get(), live.get());
         assert!(trial.save());
+        assert_eq!(sample.get(), external);
     });
     owner.dispose();
 }

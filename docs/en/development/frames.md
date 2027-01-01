@@ -15,6 +15,8 @@ One commit has three distinct milestones. The client may prepare another frame, 
 
 ## Frame Callback
 
+The [callback dispatcher](../../../src/runtime/callbacks.rs) combines output visibility, capture requests and pointer movement across seats for each surface. The [scheduler](../../../src/runtime/schedule.rs) computes notification times without accessing Wayland objects. The dispatcher reuses the array storage and discards the candidates after each pass.
+
 Complete `wl_surface.frame` requests once in commit order through the submitted image or an [image matching the display](rendering.md). A late flip on another output cannot consume newer requests. Notification alone requires no GPU submission. [Buffer release](buffers.md) proceeds independently.
 
 - Across physical and actively captured outputs, intersection with any unzoomed viewport rectangle gives normal cadence. Windows visible only beyond those bounds when zoomed out use `thumbnail_fps` per surface. Zero holds callbacks and null removes the cap. Hold offscreen requests. Other windows’ occlusion does not affect this test.

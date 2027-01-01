@@ -1,24 +1,21 @@
 //! Opt-in local endpoints. One connection and one outstanding request per seat.
 //! Socket reads and slow consumers never block Wayland or the renderer.
-use crate::desktop::{Damage, ViewStyle, ViewportIcon};
-use std::{collections::HashSet, os::unix::fs::MetadataExt, sync::mpsc, time::Duration};
-
-use axial_management::control::{self, CameraCommand, ViewportInfo, valid_name};
+use super::{KeyboardConfig, Runtime, WindowManager, WlSurface};
+use crate::{
+    Result,
+    desktop::{Damage, ViewStyle, ViewportIcon},
+};
+use axial_config::PhysicalSeat;
+use axial_core::{Event, WindowId};
+use axial_management::control::{self, CameraCommand, ViewportInfo};
 use axial_renderer::TextureRef;
-use axial_wl::{CaptureSource, RouteChange};
-use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
+use axial_wl::{CaptureSource, RouteChange, WaylandControl};
 use smithay::{
     backend::input::{Axis, AxisSource, KeyState},
     input::pointer::{AxisFrame, CursorImageStatus, RelativeMotionEvent},
-    reexports::wayland_server::ListeningSocket,
     utils::{Clock, Monotonic},
 };
-use std::os::fd::OwnedFd;
-
-use super::{KeyboardConfig, Runtime, WindowManager, WlSurface};
-use crate::Result;
-use axial_config::PhysicalSeat;
-use axial_core::{Event, WindowId};
+use std::{collections::HashSet, os::fd::OwnedFd, sync::mpsc, time::Duration};
 
 mod pointers;
 mod socket;
@@ -29,12 +26,6 @@ enum Access {
     Control,
 }
 
-enum Request {
-    Views(ViewRequest, Answer),
-    Seat(usize, Command, Answer),
-    Disconnect(usize, Access),
-}
-
 enum ViewRequest {
     List,
     Mcp,
@@ -43,18 +34,19 @@ enum ViewRequest {
     Create(String, [u32; 2], ViewportIcon),
 }
 
-struct Command {
-    target: Option<(usize, u64)>,
-    action: Action,
-}
-
-enum Action {
+enum Command {
     Claim(String),
     Capture(Option<String>),
     List,
     Create(String),
     Destroy(String),
-    Assign(Option<String>),
+    Detach,
+    Viewport(Option<(usize, u64)>, Action),
+}
+
+// Only these operations can carry a viewport ID and publication generation.
+enum Action {
+    Attach(String),
     Info,
     Viewports,
     Windows,
@@ -126,6 +118,16 @@ struct Agent {
     tag: Option<TextureRef>,
 }
 
+impl Agent {
+    fn uses_name(&self, name: &str) -> bool {
+        self.name == name || self.owner.as_deref() == Some(name)
+    }
+
+    fn owner_or_name(&self) -> &str {
+        self.owner.as_deref().unwrap_or(&self.name)
+    }
+}
+
 // The greeter has one physical Seat. Claiming the pool connection does not
 // displace local input until RD attaches to the live capture it opened.
 #[derive(Default)]
@@ -173,15 +175,16 @@ impl GreeterSeat {
         name: &str,
         idle: impl FnOnce() -> bool,
     ) -> Result<LoginRequest> {
-        if self.can_open() && matches!(command.action, Action::Claim(_)) {
+        if self.can_open() && matches!(command, Command::Claim(_)) {
             *self = Self::Claimed;
             return Ok(LoginRequest::Claim);
         }
-        if command.target != Some(active) {
-            return Err("expected the active greeter viewport and generation".into());
-        }
-        match (&mut *self, command.action) {
-            (Self::Claimed, Action::Assign(Some(view))) if view == name => {
+        let action = match command {
+            Command::Viewport(Some(target), action) if target == active => action,
+            _ => return Err("expected the active greeter viewport and generation".into()),
+        };
+        match (&mut *self, action) {
+            (Self::Claimed, Action::Attach(view)) if view == name => {
                 if !idle() {
                     return Err("greeter input is busy".into());
                 }
@@ -224,6 +227,10 @@ pub(super) struct Controls {
 }
 
 impl Controls {
+    fn pooled(&self, index: usize) -> bool {
+        self.pool_start.is_some_and(|start| index >= start)
+    }
+
     // Keep the same wl_seat (including its focus) across reorder and rename.
     // Only idle pool slots can extend the startup set of physical seats.
     pub(super) fn physical_plan(
@@ -232,19 +239,10 @@ impl Controls {
     ) -> Result<Option<Vec<(usize, PhysicalSeat)>>> {
         let mut free = Vec::new();
         for (i, slot) in self.seats.iter().enumerate().skip(1) {
-            if i < self.local_count
-                || (self.pool_start.is_some_and(|start| i >= start) && !slot.connected)
-            {
+            if i < self.local_count || (self.pooled(i) && !slot.connected) {
                 free.push(i);
-            } else if seats
-                .iter()
-                .any(|s| s.name == slot.name || Some(&s.name) == slot.owner.as_ref())
-            {
-                return Err(format!(
-                    "Seat name is in use: {}",
-                    slot.owner.as_ref().unwrap_or(&slot.name)
-                )
-                .into());
+            } else if seats.iter().any(|s| slot.uses_name(&s.name)) {
+                return Err(format!("Seat name is in use: {}", slot.owner_or_name()).into());
             }
         }
         if free.len() < seats.len() - 1 {
@@ -385,7 +383,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     }
 
     fn seat_tag(&self, seat: &Agent, viewport: Option<usize>) -> Result<Option<TextureRef>> {
-        let name = seat.owner.as_ref().unwrap_or(&seat.name);
+        let name = seat.owner_or_name();
         viewport
             .map(|id| {
                 self.desktop.views[&id]
@@ -455,157 +453,6 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
         self.physical_seats = (0..physical.len()).collect();
         self.routes.configure(physical.iter().enumerate());
-        Ok(())
-    }
-
-    pub(super) fn register_controls(
-        &mut self,
-        event_loop: &EventLoop<'_, Self>,
-        keyboard: &KeyboardConfig,
-        names: &[String],
-        reserved: usize,
-        capture: bool,
-        headless: bool,
-    ) -> Result<()> {
-        if !capture && names.is_empty() && reserved == 0 {
-            return Ok(());
-        }
-        let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("missing XDG_RUNTIME_DIR")?;
-        let dir = std::fs::metadata(&runtime)?;
-        if dir.uid() != nix::unistd::geteuid().as_raw() || dir.mode() & 0o077 != 0 {
-            return Err(
-                "control sockets require a private XDG_RUNTIME_DIR owned by the user".into(),
-            );
-        }
-        let primary_input = names.iter().any(|s| s == "seat0");
-        if primary_input && !headless {
-            return Err("--agent seat0 requires --headless".into());
-        }
-        let mut unique: HashSet<_> = self
-            .controls
-            .seats
-            .iter()
-            .map(|seat| seat.name.as_str())
-            .filter(|&name| name != "seat0")
-            .collect();
-        for name in names {
-            if (capture && name == "views")
-                || (reserved > 0 && (name == "pool" || name.starts_with("reserved-")))
-                || !unique.insert(name)
-                || !valid_name(name)
-            {
-                return Err(format!("invalid or duplicate agent seat {name:?}").into());
-            }
-        }
-        let tx = self.control_channel(event_loop)?;
-        if capture || primary_input {
-            let access = if primary_input {
-                Access::Control
-            } else {
-                Access::Observe
-            };
-            self.listen(event_loop, &tx, "seat0", 0..1, access)?;
-        }
-        for name in names.iter().filter(|s| *s != "seat0") {
-            let id = self.create_viewport(name, self.desktop.size, ViewportIcon::Virtual)?;
-            let index = self.register_seat(name.clone(), Some(id), keyboard)?;
-            self.listen(event_loop, &tx, name, index..index + 1, Access::Control)?;
-        }
-        if reserved > 0 {
-            let start = self.controls.seats.len();
-            self.controls.pool_start = Some(start);
-            for n in 1..=reserved {
-                self.register_seat(format!("reserved-{n}"), None, keyboard)?;
-            }
-            self.listen(
-                event_loop,
-                &tx,
-                "pool",
-                start..start + reserved,
-                Access::Control,
-            )?;
-        }
-        if capture {
-            self.listen(event_loop, &tx, "views", 0..0, Access::Control)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn register_greeter_controls(&self, event_loop: &EventLoop<'_, Self>) -> Result<()> {
-        let tx = self.control_channel(event_loop)?;
-        self.listen(event_loop, &tx, "views", 0..0, Access::Control)?;
-        self.listen(event_loop, &tx, "pool", 0..1, Access::Control)
-    }
-
-    fn control_channel(
-        &self,
-        event_loop: &EventLoop<'_, Self>,
-    ) -> Result<channel::Sender<Request>> {
-        let handle = event_loop.handle();
-        let (tx, rx) = channel::channel::<Request>();
-        handle.insert_source(rx, |msg, _, rt| {
-            rt.wake |= super::Wake::CONTROL;
-            if let channel::Event::Msg(request) = msg {
-                rt.process(|rt| match request {
-                    Request::Views(view, answer) => respond(answer, rt.view_request(view)),
-                    Request::Seat(index, command, answer) => rt.request(index, command, answer),
-                    Request::Disconnect(index, access) => rt.disconnect(index, access),
-                });
-            }
-        })?;
-        Ok(tx)
-    }
-
-    fn listen(
-        &self,
-        event_loop: &EventLoop<'_, Self>,
-        tx: &channel::Sender<Request>,
-        name: &str,
-        indices: std::ops::Range<usize>,
-        access: Access,
-    ) -> Result<()> {
-        let socket = format!("axial-{name}.sock");
-        let listener = ListeningSocket::bind(&socket)?;
-        eprintln!("Axial {name} socket {socket}");
-        let tx = tx.clone();
-        event_loop.handle().insert_source(
-            Generic::new(listener, Interest::READ, Mode::Level),
-            move |_, listener, rt| {
-                rt.wake |= super::Wake::CONTROL;
-                if let Some(stream) = listener.accept()? {
-                    if let Some(login) = &rt.greeter {
-                        use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
-                        let peer = getsockopt(&stream, PeerCredentials)?;
-                        if !login.owns_rd(peer.pid() as u32) {
-                            return Ok(PostAction::Continue);
-                        }
-                    }
-                    let index = indices.clone().find(|&i| {
-                        !rt.controls.seats[i].connected
-                            && (i == 0 || !rt.physical_seats.contains(&i))
-                    });
-                    if let Some(i) = index {
-                        // Reserve before the connection's first claim, until cleanup on the event loop.
-                        rt.controls.seats[i].connected = true;
-                    } else if !indices.is_empty() {
-                        return Ok(PostAction::Continue);
-                    }
-                    let tx = tx.clone();
-                    std::thread::Builder::new()
-                        .name(socket.clone())
-                        .spawn(move || {
-                            if let Err(err) = socket::serve(stream, index, access, &tx) {
-                                eprintln!("axial: control connection: {err}");
-                            }
-                            if let Some(index) = index {
-                                // Queue release before the next user can claim this seat.
-                                let _ = tx.send(Request::Disconnect(index, access));
-                            }
-                        })?;
-                }
-                Ok(PostAction::Continue)
-            },
-        )?;
         Ok(())
     }
 
@@ -684,29 +531,24 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         Ok(())
     }
 
-    fn visible_views(&self) -> impl Iterator<Item = (usize, &crate::desktop::Viewport, bool)> {
-        self.desktop.views.iter().filter_map(|(&id, view)| {
-            let physical = self.desktop.output_for(id).is_some();
-            (!physical || !self.control.locked()).then_some((id, view, physical))
-        })
-    }
-
     fn view_names(&self) -> Vec<String> {
-        self.visible_views()
-            .map(|(_, view, _)| view.name.clone())
+        self.desktop
+            .accessible_views(self.control.locked())
+            .map(|(_, view)| view.name.clone())
             .collect()
     }
 
     pub(super) fn viewports(&self) -> Vec<ViewportInfo> {
-        self.visible_views()
-            .map(|(id, view, physical)| {
+        self.desktop
+            .accessible_views(self.control.locked())
+            .map(|(id, view)| {
                 let camera = self.wm.camera(id);
                 let [left, top] =
                     [0, 1].map(|i| camera.origin[i] as f64 + camera.fractional_offset[i]);
                 let size = view.size.map(|n| f64::from(n) / camera.scale);
                 ViewportInfo {
                     name: view.name.clone(),
-                    physical,
+                    physical: view.source().physical().is_some(),
                     size: view.size,
                     origin: self.wm.viewport(id).origin(),
                     zoom: camera.scale,
@@ -714,6 +556,12 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 }
             })
             .collect()
+    }
+
+    fn named_viewport(&self, name: &str) -> Result<usize> {
+        self.desktop
+            .viewport_id(name)
+            .ok_or_else(|| "unknown viewport".into())
     }
 
     fn view_request(&mut self, request: ViewRequest) -> Result<Reply> {
@@ -742,7 +590,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             ViewRequest::List => return Ok(Reply::List(self.view_names())),
             ViewRequest::Mcp => return Ok(Reply::Mcp(self.controls.mcp_session()?)),
             ViewRequest::Current => self.desktop.active,
-            ViewRequest::Open(name) => self.desktop.viewport_id(&name).ok_or("unknown viewport")?,
+            ViewRequest::Open(name) => self.named_viewport(&name)?,
             ViewRequest::Create(name, size, icon) => {
                 if matches!(icon, ViewportIcon::Mcp) && !self.controls.mcp_enabled {
                     return Err("MCP is disabled".into());
@@ -806,7 +654,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             .filter_map(|(i, seat)| {
                 if self.physical_seats.contains(&i) {
                     Some((i, self.seat_label(i)))
-                } else if self.controls.pool_start.is_some_and(|start| i >= start) {
+                } else if self.controls.pooled(i) {
                     seat.owner
                         .as_ref()
                         .map(|name| (i, format!("virtual:{name}")))
@@ -884,7 +732,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         self.set_focus(target);
     }
 
-    fn request(&mut self, index: usize, command: Command, answer: Answer) -> Result<()> {
+    fn seat_request(&mut self, index: usize, command: Command, answer: Answer) -> Result<()> {
         if let Some(login) = &mut self.greeter {
             let id = self.desktop.active;
             let source = self.desktop.capture_source(id);
@@ -895,12 +743,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 command,
                 (id, generation),
                 &self.desktop.views[&id].name,
-                || {
-                    self.routes.idle()
-                        && self.inputs[0].idle()
-                        && !self.control.pointer_is_grabbed()
-                        && !self.control.keyboard_is_grabbed()
-                },
+                || self.routes.idle() && can_reassign(&self.inputs[0], &self.control),
             );
             let reply = match request {
                 Ok(LoginRequest::Claim) => Ok(Reply::Claimed("seat0".into())),
@@ -913,44 +756,15 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             return self.drain_wayland();
         }
         let seat = &self.controls.seats[index];
-        if self.controls.pool_start.is_some_and(|start| index >= start) && seat.owner.is_none() {
-            let Action::Claim(name) = command.action else {
-                return respond(answer, Err("expected claim NAME".into()));
-            };
-            if name == "seat0"
-                || self
-                    .controls
-                    .seats
-                    .iter()
-                    .any(|s| s.name == name || s.owner.as_ref() == Some(&name))
-            {
-                return respond(answer, Err("expected claim NAME with a unique name".into()));
-            }
-            self.connect_input_method(index);
-            let seat = &mut self.controls.seats[index];
-            seat.owner = Some(name);
-            let claimed = seat.name.clone();
-            self.refresh_shortcut_seats();
-            return respond(answer, Ok(Reply::Claimed(claimed)));
+        if self.controls.pooled(index) && seat.owner.is_none() {
+            return respond(answer, self.claim_seat(index, command));
         }
-        if let Action::Capture(name) = command.action {
-            let id = match name {
-                Some(name) => self.desktop.viewport_id(&name),
-                None if index == 0 => Some(self.desktop.active),
-                None => seat.viewport,
+        // Only a capture transfers its reply channel to the frame pipeline.
+        if let Command::Capture(name) = command {
+            let source = match self.control_capture(index, name.as_deref()) {
+                Ok(source) => source,
+                Err(error) => return respond(answer, Err(error)),
             };
-            let Some(id) = id else {
-                return respond(answer, Err("unknown or unassigned viewport".into()));
-            };
-            let source = self.desktop.capture_source(id);
-            if let Some(i) = source.physical() {
-                if self.control.locked() {
-                    return respond(answer, Err("session locked".into()));
-                }
-                if !self.desktop.outputs[i].connected {
-                    return respond(answer, Err("output disconnected".into()));
-                }
-            }
             self.controls.captures.push(Capture {
                 source,
                 answer,
@@ -958,22 +772,53 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             });
             return Ok(());
         }
+
+        // Motion can cross outputs too. Release the old route even if a
+        // later step of the command fails after changing the assignment.
         let old = seat.viewport;
         let result = self.with_seat(index, |rt| {
-            let result = rt.command(index, command);
-            let viewport = rt.controls.seats[index].viewport;
-            if viewport != old {
-                let change = if viewport.is_some() {
-                    RouteChange::Viewport
-                } else {
-                    RouteChange::Reset
-                };
-                rt.end_route(index, change);
+            let result = rt.command(command);
+            match rt.controls.seats[index].viewport {
+                current if current == old => {}
+                Some(_) => rt.end_route(index, RouteChange::Viewport),
+                None => rt.end_route(index, RouteChange::Reset),
             }
             result
         });
         respond(answer, result)?;
         self.drain_wayland()
+    }
+
+    fn claim_seat(&mut self, index: usize, command: Command) -> Result<Reply> {
+        let Command::Claim(name) = command else {
+            return Err("expected claim NAME".into());
+        };
+        if name == "seat0" || self.controls.seats.iter().any(|s| s.uses_name(&name)) {
+            return Err("expected claim NAME with a unique name".into());
+        }
+        self.connect_input_method(index);
+        self.controls.seats[index].owner = Some(name);
+        self.refresh_shortcut_seats();
+        Ok(Reply::Claimed(self.controls.seats[index].name.clone()))
+    }
+
+    fn control_capture(&self, index: usize, name: Option<&str>) -> Result<CaptureSource> {
+        let id = match name {
+            Some(name) => self.desktop.viewport_id(name),
+            None if index == 0 => Some(self.desktop.active),
+            None => self.controls.seats[index].viewport,
+        }
+        .ok_or("unknown or unassigned viewport")?;
+        let source = self.desktop.capture_source(id);
+        if let Some(i) = source.physical() {
+            if self.control.locked() {
+                return Err("session locked".into());
+            }
+            if !self.desktop.outputs[i].connected {
+                return Err("output disconnected".into());
+            }
+        }
+        Ok(source)
     }
 
     fn disconnect(&mut self, index: usize, access: Access) -> Result<()> {
@@ -988,15 +833,12 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
         self.with_seat(index, |rt| {
             let result = rt.release_seat();
-            let pooled = rt.controls.pool_start.is_some_and(|start| index >= start);
-            rt.end_route(
-                index,
-                if pooled {
-                    RouteChange::ReturnSeat
-                } else {
-                    RouteChange::Reset
-                },
-            );
+            let change = if rt.controls.pooled(index) {
+                RouteChange::ReturnSeat
+            } else {
+                RouteChange::Reset
+            };
+            rt.end_route(index, change);
             result
         })?;
         self.drain_wayland()
@@ -1045,20 +887,21 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         self.desktop.dirty |= Damage::WM;
     }
 
-    fn command(&mut self, index: usize, command: Command) -> Result<Reply> {
-        let Command { target, action } = command;
-        // Authorize the same viewport that attach will use.
-        let assigned = match &action {
-            Action::Assign(name) => name
-                .as_deref()
-                .map(|n| self.desktop.viewport_id(n).ok_or("unknown viewport"))
-                .transpose()?,
-            _ => self.controls.seats[index].viewport,
-        };
+    fn command(&mut self, command: Command) -> Result<Reply> {
+        use Command::Viewport;
+
+        let index = self.control.selected_seat();
         let primary = index == 0;
-        if let Some((id, generation)) = target
+        let assigned = self.controls.seats[index].viewport;
+        // Check and apply the same destination when changing assignments.
+        let viewport = match &command {
+            Viewport(_, Action::Attach(name)) => Some(self.named_viewport(name)?),
+            Command::Detach => None,
+            _ => assigned,
+        };
+        if let Viewport(Some((id, generation)), _) = command
             && (primary
-                || assigned != Some(id)
+                || viewport != Some(id)
                 || self
                     .control
                     .capture_generation(self.desktop.capture_source(id))
@@ -1066,12 +909,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         {
             return Err("viewport changed or unavailable".into());
         }
-        let locked = self.input_locked();
-        let seat = &mut self.controls.seats[index];
-        match action {
-            Action::List => return Ok(Reply::List(self.view_names())),
-            Action::Destroy(name) if !primary => {
-                let id = self.desktop.viewport_id(&name).ok_or("unknown viewport")?;
+        match command {
+            Command::List => Ok(Reply::List(self.view_names())),
+            Command::Destroy(name) if !primary => {
+                let id = self.named_viewport(&name)?;
                 if self.desktop.output_for(id).is_some() {
                     return Err("cannot destroy a display output".into());
                 }
@@ -1079,96 +920,99 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     return Err("viewport still in use".into());
                 }
                 self.destroy_viewport(id);
+                Ok(Reply::Done)
             }
-            Action::Create(name) if !primary => {
+            Command::Create(name) if !primary => {
                 let id = self.create_viewport(&name, self.desktop.size, ViewportIcon::Virtual)?;
-                return Ok(Reply::Created(id));
+                Ok(Reply::Created(id))
             }
-            Action::Assign(_) if !primary => {
-                if !self.inputs[index].idle()
-                    || self.control.pointer_is_grabbed()
-                    || self.control.keyboard_is_grabbed()
-                {
-                    return Err("cannot reassign while input is held or grabbed".into());
-                }
-                if assigned.is_some_and(|id| {
-                    self.control.locked() && self.desktop.output_for(id).is_some()
-                }) {
-                    return Err("session locked".into());
-                }
-                if assigned == seat.viewport {
-                    return Ok(Reply::Done);
-                }
-                if assigned.is_none() {
-                    self.inputs[index].window = None;
-                    self.set_focus(None);
-                }
-                self.assign_viewport(index, assigned)?;
-                let time = Clock::<Monotonic>::new().now().as_millis();
-                let seat = &mut self.controls.seats[index];
-                self.control.pointer_motion(seat.pointer, None, time, None);
-                if let Some(id) = assigned {
-                    seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
-                    self.repoint(time)?;
-                    self.refresh_focus();
-                }
+            Viewport(_, Action::Attach(_)) | Command::Detach if !primary => {
+                self.reassign(index, viewport)
             }
-
-            _ if locked => return Err("session locked".into()),
-            _ if seat.viewport.is_none() => return Err("seat has no viewport".into()),
-            Action::Input(input) => return self.deliver_input(input),
-            Action::Info => {
+            _ if self.input_locked() => Err("session locked".into()),
+            _ if assigned.is_none() => Err("seat has no viewport".into()),
+            Viewport(_, Action::Input(input)) => self.deliver_input(input),
+            Viewport(_, Action::Info) => {
                 let (id, pointer) = self.input_target();
                 let focus = self
                     .desktop
                     .view_for(&self.control, id)
                     .focused_window
                     .map_or(0, |w| w.get());
-                return Ok(Reply::Info {
+                Ok(Reply::Info {
                     size: self.desktop.views[&id].size,
                     pointer,
                     origin: self.wm.viewport(id).origin(),
                     scale: self.wm.camera(id).scale,
                     focus,
-                });
+                })
             }
-            Action::Viewports if !primary => return Ok(Reply::Viewports(self.viewports())),
-            Action::Windows if !primary => {
+            Viewport(_, Action::Viewports) if !primary => Ok(Reply::Viewports(self.viewports())),
+            Viewport(_, Action::Windows) if !primary => {
                 let view = self.desktop.view_for(&self.control, self.input_target().0);
-                return Ok(Reply::Windows(view.window_list(&self.wm)));
+                Ok(Reply::Windows(view.window_list(&self.wm)))
             }
-            Action::Wmc(command) if !primary => {
+            Viewport(_, Action::Wmc(command)) if !primary => {
                 let view = self.desktop.view_for(&self.control, self.input_target().0);
                 let plan =
                     self.execute_command(&self.wm.management_state(&view), &command, None)?;
-                return Ok(Reply::Wmc(plan));
+                Ok(Reply::Wmc(plan))
             }
-            Action::Camera(command) if !primary => {
-                let viewport = self.input_target().0;
-                match command {
-                    CameraCommand::Zoom(scale) => self.wm.zoom_viewport(viewport, scale),
-                    CameraCommand::View(xy) | CameraCommand::Pan(xy) => {
-                        let current = self.wm.viewport(viewport);
-                        let rect = if matches!(command, CameraCommand::Pan(_)) {
-                            current.translated(xy)
-                        } else {
-                            axial_management::Rect::new(xy, current.size())
-                        }
-                        .ok_or("viewport outside World")?;
-                        self.wm.set_viewport(viewport, rect);
-                        self.management.changed = true;
-                    }
-                }
-                self.desktop.dirty |= Damage::WM;
-                let time = Clock::<Monotonic>::new().now().as_millis();
-                // A shared camera moves the scene under every attached pointer.
-                if self.desktop.active == viewport {
-                    self.with_seat(0, |rt| rt.repoint(time))?;
-                }
-                self.repoint_agents(viewport, time)?;
-            }
-            _ => return Err("invalid command or arguments".into()),
+            Viewport(_, Action::Camera(command)) if !primary => self.camera_command(command),
+            _ => Err("invalid command or arguments".into()),
         }
+    }
+
+    fn reassign(&mut self, index: usize, assigned: Option<usize>) -> Result<Reply> {
+        if !can_reassign(&self.inputs[index], &self.control) {
+            return Err("cannot reassign while input is held or grabbed".into());
+        }
+        if assigned.is_some_and(|id| self.control.locked() && self.desktop.output_for(id).is_some())
+        {
+            return Err("session locked".into());
+        }
+        if assigned == self.controls.seats[index].viewport {
+            return Ok(Reply::Done);
+        }
+        if assigned.is_none() {
+            self.inputs[index].window = None;
+            self.set_focus(None);
+        }
+        self.assign_viewport(index, assigned)?;
+        let time = Clock::<Monotonic>::new().now().as_millis();
+        let seat = &mut self.controls.seats[index];
+        self.control.pointer_motion(seat.pointer, None, time, None);
+        if let Some(id) = assigned {
+            seat.pointer = self.desktop.views[&id].size.map(|n| f64::from(n) / 2.);
+            self.repoint(time)?;
+            self.refresh_focus();
+        }
+        Ok(Reply::Done)
+    }
+
+    fn camera_command(&mut self, command: CameraCommand) -> Result<Reply> {
+        let viewport = self.input_target().0;
+        match command {
+            CameraCommand::Zoom(scale) => self.wm.zoom_viewport(viewport, scale),
+            CameraCommand::View(xy) | CameraCommand::Pan(xy) => {
+                let current = self.wm.viewport(viewport);
+                let rect = if matches!(command, CameraCommand::Pan(_)) {
+                    current.translated(xy)
+                } else {
+                    axial_management::Rect::new(xy, current.size())
+                }
+                .ok_or("viewport outside World")?;
+                self.wm.set_viewport(viewport, rect);
+                self.management.changed = true;
+            }
+        }
+        self.desktop.dirty |= Damage::WM;
+        let time = Clock::<Monotonic>::new().now().as_millis();
+        // A shared camera moves the scene under every attached pointer.
+        if self.desktop.active == viewport {
+            self.with_seat(0, |rt| rt.repoint(time))?;
+        }
+        self.repoint_agents(viewport, time)?;
         Ok(Reply::Done)
     }
 
@@ -1215,12 +1059,13 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             }
             SeatInput::Scroll(delta) => {
                 let mut frame = AxisFrame::new(time).source(AxisSource::Wheel);
-                for (axis, d) in [Axis::Horizontal, Axis::Vertical].into_iter().zip(delta) {
-                    if d != 0 {
-                        frame = frame.value(axis, f64::from(d) * 15.).v120(axis, d * 120);
+                let amount = delta.map(|n| f64::from(n) * 15.);
+                for (i, axis) in [Axis::Horizontal, Axis::Vertical].into_iter().enumerate() {
+                    if delta[i] != 0 {
+                        frame = frame.value(axis, amount[i]).v120(axis, delta[i] * 120);
                     }
                 }
-                self.axis(delta.map(|n| f64::from(n) * 15.), frame, time)?;
+                self.axis(amount, frame, time)?;
             }
         }
         Ok(Reply::Done)
@@ -1237,6 +1082,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
         Ok(())
     }
+}
+
+fn can_reassign(input: &crate::input::Input, control: &WaylandControl) -> bool {
+    input.idle() && !control.pointer_is_grabbed() && !control.keyboard_is_grabbed()
 }
 
 fn check_transition(held: bool, pressed: bool) -> Result<()> {
@@ -1269,42 +1118,37 @@ mod tests {
     fn greeter_input_is_bound_to_one_successful_attach() -> crate::Result<()> {
         use super::{Action, Command, GreeterSeat, LoginRequest, SeatInput};
         let mut seat = GreeterSeat::default();
-        let mut send = |action, target, active, idle| {
-            seat.authorize(Command { target, action }, active, "panel", || idle)
-        };
+        let mut send = |command, active, idle| seat.authorize(command, active, "panel", || idle);
         let active = (2, 7);
-        let attach = || Action::Assign(Some("panel".into()));
-        let key = || Action::Input(SeatInput::Key(38, true));
-        assert!(send(attach(), Some(active), active, true).is_err());
-        let claim = Action::Claim("remote".into());
+        let attach = |target| Command::Viewport(Some(target), Action::Attach("panel".into()));
+        let key = |target| Command::Viewport(target, Action::Input(SeatInput::Key(38, true)));
+        assert!(send(attach(active), active, true).is_err());
+        let claim = Command::Claim("remote".into());
+        assert!(matches!(send(claim, active, true)?, LoginRequest::Claim));
+        assert!(send(attach(active), active, false).is_err());
+        assert!(send(key(Some(active)), active, true).is_err());
         assert!(matches!(
-            send(claim, None, active, true)?,
-            LoginRequest::Claim
-        ));
-        assert!(send(attach(), Some(active), active, false).is_err());
-        assert!(send(key(), Some(active), active, true).is_err());
-        assert!(matches!(
-            send(attach(), Some(active), active, true)?,
+            send(attach(active), active, true)?,
             LoginRequest::Attach
         ));
         assert!(matches!(
-            send(key(), Some(active), active, false)?,
+            send(key(Some(active)), active, false)?,
             LoginRequest::Input(_)
         ));
-        assert!(send(key(), None, active, true).is_err());
         for denied in [
-            Action::Wmc("help".into()),
-            Action::Capture(None),
-            Action::Input(SeatInput::Move([10., 10.])),
+            key(None),
+            Command::Viewport(Some(active), Action::Wmc("help".into())),
+            Command::Capture(None),
+            Command::Viewport(Some(active), Action::Input(SeatInput::Move([10., 10.]))),
         ] {
-            assert!(send(denied, Some(active), active, true).is_err());
+            assert!(send(denied, active, true).is_err());
         }
         // Republishing the same output must revoke the old connection even if
         // it guesses the new generation or tries another attach.
         let next = (2, 8);
-        assert!(send(key(), Some(active), next, true).is_err());
-        assert!(send(key(), Some(next), next, true).is_err());
-        assert!(send(attach(), Some(next), next, true).is_err());
+        assert!(send(key(Some(active)), next, true).is_err());
+        assert!(send(key(Some(next)), next, true).is_err());
+        assert!(send(attach(next), next, true).is_err());
         assert!(!seat.can_open());
         assert!(seat.disconnect_requires_restart());
         assert!(!seat.can_open());
@@ -1318,10 +1162,7 @@ mod tests {
         assert!(!probe.disconnect_requires_restart());
         assert!(probe.can_open());
         // A key already queued when the VT was suspended must not reach the UI.
-        let queued = Command {
-            target: Some(active),
-            action: key(),
-        };
+        let queued = key(Some(active));
         assert!(probe.authorize(queued, active, "panel", || true).is_err());
         let mut local = GreeterSeat::Local;
         assert!(!local.disconnect_requires_restart());

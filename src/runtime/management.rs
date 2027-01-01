@@ -91,7 +91,7 @@ impl Watch {
     ) -> Result<Outgoing> {
         let viewport = self.viewport;
         let view = desktop.views.get(&viewport).ok_or("Viewport removed")?;
-        let output = desktop.output_for(viewport);
+        let output = view.source().physical();
         if output.is_some_and(|i| control.locked() || !desktop.outputs[i].connected) {
             return Err("Output unavailable".into());
         }
@@ -152,10 +152,8 @@ impl Session {
         }
         let mut state = wm.management_state(&desktop.view_for(control, id));
         state.viewports = desktop
-            .views
-            .iter()
-            .filter(|&(id, _)| !control.locked() || desktop.output_for(*id).is_none())
-            .map(|(&id, view)| (id, view.name.clone()))
+            .accessible_views(control.locked())
+            .map(|(id, view)| (id, view.name.clone()))
             .collect();
         self.publish(wm.palette(), state)
             .inspect_err(|e| eprintln!("axial: management client: {e}"))

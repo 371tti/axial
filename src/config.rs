@@ -2,11 +2,18 @@ use crate::{
     Snapshot,
     runtime::{Options, Reload},
 };
-use axial_config::{Config, Ime, Theme};
+use axial_config::{Config, Ime, Scheduling, Theme};
 use axial_core::ShaderId;
 use axial_renderer::{FADE_SHADER, GRID_SHADER, ShaderSource};
 use axial_wm::{AxialWm, Shaders};
-use std::{error::Error, fs};
+use smithay::utils::Transform;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 #[cfg(test)]
 mod edit_tests;
@@ -23,8 +30,11 @@ pub fn prepare(
     use_saved_outputs: bool,
 ) -> Result<(Config, Candidate, Reload), Box<dyn Error>> {
     // Validate the complete candidate before keeping the live subset.
-    let mut options = Options::default();
-    let candidate = apply(next.clone(), &mut options)?;
+    let Resolved {
+        candidate,
+        single_seat_apps,
+        ..
+    } = resolve(&next)?;
     crate::check_keymap(&next.keyboard)?;
     let mut restart = Vec::new();
     let mut changed = Vec::new();
@@ -53,16 +63,17 @@ pub fn prepare(
     if !use_saved_outputs {
         // A CLI layout or headless session never uses the saved connector clocks.
         startup!(outputs);
-    }
-    // Follow connectors across pending layout changes, including reordering.
-    let mut active = current.outputs.clone();
-    axial_config::OutputConfig::update_sync(&mut active, &next.outputs);
-    if active != current.outputs {
-        changed.push("outputs.sync");
-    }
-    if active != next.outputs {
-        restart.push("outputs");
-        next.outputs = active;
+    } else if current.outputs != next.outputs {
+        // Follow connectors across pending layout changes, including reordering.
+        let mut active = current.outputs.clone();
+        axial_config::OutputConfig::update_sync(&mut active, &next.outputs);
+        if active != current.outputs {
+            changed.push("outputs.sync");
+        }
+        if active != next.outputs {
+            restart.push("outputs");
+            next.outputs = active;
+        }
     }
     if !current.capture {
         // The shared capture sockets are created at session startup.
@@ -99,18 +110,11 @@ pub fn prepare(
         changed.push("shaders");
     }
     let report = Reload {
-        single_seat_apps: options.single_seat_apps,
+        single_seat_apps,
         changed,
         restart,
         warning: None,
-        scheduling: axial_config::Scheduling {
-            outputs: if use_saved_outputs {
-                next.outputs.clone()
-            } else {
-                Vec::new()
-            },
-            ..options.scheduling
-        },
+        scheduling: scheduling(&next, use_saved_outputs),
         thumbnail_fps: next.thumbnail_fps,
         mcp: next.capture && next.mcp,
         rd_server: next.rd_server,
@@ -118,15 +122,89 @@ pub fn prepare(
     Ok((next, candidate, report))
 }
 
-pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn Error>> {
+fn scheduling(config: &Config, use_saved_outputs: bool) -> Scheduling {
+    let mut schedule = config.scheduling();
+    if !use_saved_outputs {
+        schedule.outputs.clear();
+    }
+    schedule
+}
+
+pub fn apply(config: &Config, options: &mut Options) -> Result<Candidate, Box<dyn Error>> {
+    let resolved = resolve(config)?;
+    options.shell_helpers.extend(resolved.shell_helpers);
+    options.clipboard_helpers.extend(resolved.clipboard_helpers);
+    options.single_seat_apps.extend(resolved.single_seat_apps);
+    options.rotations.extend(resolved.rotations);
+    if options.gpu.is_none() {
+        options.gpu.clone_from(&config.gpu);
+    }
+    let use_saved_outputs = options.use_saved_outputs();
+    options.scheduling = scheduling(config, use_saved_outputs);
+    options.physical_seats.clone_from(&config.physical_seats);
+    for (name, order) in &config.subpixel {
+        use axial_config::display::Subpixel::*;
+        use smithay::output::Subpixel;
+        let order = match order {
+            Rgb => Subpixel::HorizontalRgb,
+            Bgr => Subpixel::HorizontalBgr,
+            Vrgb => Subpixel::VerticalRgb,
+            Vbgr => Subpixel::VerticalBgr,
+            None => Subpixel::None,
+        };
+        options.subpixel.insert(name.clone(), order);
+    }
+    // A CLI layout replaces the entire saved selection, including its secondary ports.
+    if use_saved_outputs {
+        let mut outputs = config.outputs.iter().cloned();
+        options.output = outputs.next();
+        options.secondary = outputs.collect();
+    }
+    options.capture = config.capture;
+    options.mcp = config.capture && config.mcp;
+    options.xwayland = config.xwayland;
+    options.rd_server = config.rd_server;
+    options.thumbnail_fps = config.thumbnail_fps;
+    options.preallocated_seats = config.preallocated_seats;
+    options.shell = config.shell.iter().map(Into::into).collect();
+    options.decorations = config.decorations;
+    options.keyboard.clone_from(&config.keyboard);
+    options.im_module = match config.ime {
+        Ime::Fcitx5 => Some("fcitx".into()),
+        Ime::Ibus => Some("ibus".into()),
+        Ime::Inherit => None,
+    };
+    Ok(resolved.candidate)
+}
+
+fn executables(name: &str, paths: &[PathBuf]) -> Result<Vec<fs::Metadata>, Box<dyn Error>> {
+    let mut files = Vec::with_capacity(paths.len());
+    for path in paths {
+        let file = fs::metadata(path).map_err(|e| format!("{name}: {}: {e}", path.display()))?;
+        if !path.is_absolute() || !file.is_file() || file.mode() & 0o111 == 0 {
+            return Err(format!(
+                "{name} requires absolute executable paths: {}",
+                path.display()
+            )
+            .into());
+        }
+        files.push(file);
+    }
+    Ok(files)
+}
+
+struct Resolved {
+    candidate: Candidate,
+    shell_helpers: Vec<fs::Metadata>,
+    clipboard_helpers: Vec<fs::Metadata>,
+    single_seat_apps: Vec<fs::Metadata>,
+    rotations: BTreeMap<String, Transform>,
+}
+
+fn resolve(config: &Config) -> Result<Resolved, Box<dyn Error>> {
     config.validate_colors()?;
     config.mcp_defaults.validate()?;
     axial_config::validate_physical_seats(&config.physical_seats)?;
-    options.scheduling = config.scheduling();
-    if !options.use_saved_outputs() {
-        options.scheduling.outputs.clear();
-    }
-    options.physical_seats = config.physical_seats;
     if config.shell.first().is_some_and(|s| s.trim().is_empty())
         || config.shell.iter().any(|s| s.contains('\0'))
     {
@@ -135,42 +213,11 @@ pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn
     if config.shell.is_empty() && !config.shell_helpers.is_empty() {
         return Err("shell_helpers requires a shell command".into());
     }
-    for (name, paths, files) in [
-        (
-            "shell_helpers",
-            config.shell_helpers,
-            &mut options.shell_helpers,
-        ),
-        (
-            "clipboard_helpers",
-            config.clipboard_helpers,
-            &mut options.clipboard_helpers,
-        ),
-        (
-            "single_seat_apps",
-            config.single_seat_apps,
-            &mut options.single_seat_apps,
-        ),
-    ] {
-        for path in paths {
-            use std::os::unix::fs::MetadataExt;
-            let file =
-                fs::metadata(&path).map_err(|e| format!("{name}: {}: {e}", path.display()))?;
-            if !path.is_absolute() || !file.is_file() || file.mode() & 0o111 == 0 {
-                return Err(format!(
-                    "{name} requires absolute executable paths: {}",
-                    path.display()
-                )
-                .into());
-            }
-            files.push(file);
-        }
-    }
-    if let Some(node) = config.gpu {
-        if !node.is_absolute() {
-            return Err("gpu requires an absolute DRM node path".into());
-        }
-        options.gpu.get_or_insert(node);
+    let shell_helpers = executables("shell_helpers", &config.shell_helpers)?;
+    let clipboard_helpers = executables("clipboard_helpers", &config.clipboard_helpers)?;
+    let single_seat_apps = executables("single_seat_apps", &config.single_seat_apps)?;
+    if config.gpu.as_ref().is_some_and(|node| !node.is_absolute()) {
+        return Err("gpu requires an absolute DRM node path".into());
     }
     let mut names = std::collections::HashSet::new();
     for output in &config.outputs {
@@ -183,63 +230,42 @@ pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn
             return Err("expected a connector name such as card1-DP-1".into());
         }
     }
-    for (name, order) in config.subpixel {
-        use axial_config::display::Subpixel::*;
-        use smithay::output::Subpixel;
-        let order = match order {
-            Rgb => Subpixel::HorizontalRgb,
-            Bgr => Subpixel::HorizontalBgr,
-            Vrgb => Subpixel::VerticalRgb,
-            Vbgr => Subpixel::VerticalBgr,
-            None => Subpixel::None,
-        };
-        options.subpixel.insert(name, order);
-    }
-    // A CLI layout replaces the entire saved selection, including its secondary ports.
-    if options.use_saved_outputs() {
-        let mut outputs = config.outputs.into_iter();
-        options.output = outputs.next();
-        options.secondary = outputs.collect();
-    }
-    for (name, degrees) in config.rotations {
-        use smithay::utils::Transform as OutputTransform;
+    let mut rotations = BTreeMap::new();
+    for (name, degrees) in &config.rotations {
         let rotation = match degrees {
-            0 => OutputTransform::Normal,
-            90 => OutputTransform::_90,
-            180 => OutputTransform::_180,
-            270 => OutputTransform::_270,
+            0 => Transform::Normal,
+            90 => Transform::_90,
+            180 => Transform::_180,
+            270 => Transform::_270,
             _ => return Err(format!("rotations.{name} must be 0, 90, 180 or 270").into()),
         };
-        options.rotations.insert(name, rotation);
+        rotations.insert(name.clone(), rotation);
     }
     if config.rd_server.is_some() && !config.capture {
         return Err("rd_server requires capture: true".into());
     }
-    options.capture = config.capture;
-    options.mcp = config.capture && config.mcp;
-    options.xwayland = config.xwayland;
-    options.rd_server = config.rd_server;
-    options.thumbnail_fps = config.thumbnail_fps;
-    options.preallocated_seats = config.preallocated_seats;
-    options.shell = config.shell.into_iter().map(Into::into).collect();
-    options.decorations = config.decorations;
-    options.keyboard = config.keyboard;
-    options.im_module = match config.ime {
-        Ime::Fcitx5 => Some("fcitx".into()),
-        Ime::Ibus => Some("ibus".into()),
-        Ime::Inherit => None,
-    };
-    let compile = |path: std::path::PathBuf| {
-        ShaderSource::decoration(&path).map_err(|e| format!("{}: {e}", path.display()))
+    Ok(Resolved {
+        candidate: candidate(config)?,
+        shell_helpers,
+        clipboard_helpers,
+        single_seat_apps,
+        rotations,
+    })
+}
+
+fn candidate(config: &Config) -> Result<Candidate, Box<dyn Error>> {
+    let compile = |path: &Path| {
+        ShaderSource::decoration(path).map_err(|e| format!("{}: {e}", path.display()))
     };
     let grid_shader = config
         .shaders
         .grid
+        .as_deref()
         .map(compile)
         .transpose()?
         .unwrap_or(GRID_SHADER);
     let mut shaders = vec![FADE_SHADER, grid_shader];
-    let mut border = |path| -> Result<ShaderId, String> {
+    let mut border = |path: Option<&Path>| -> Result<ShaderId, String> {
         let Some(path) = path else {
             return Ok(ShaderId::DEFAULT);
         };
@@ -248,17 +274,17 @@ pub fn apply(config: Config, options: &mut Options) -> Result<Candidate, Box<dyn
         Ok(id)
     };
     let mut wm = AxialWm::new(
-        config.shortcuts,
+        config.shortcuts.clone(),
         config.grid,
         config.initial_size,
         config.initial_position,
-        config.terminal,
+        config.terminal.clone(),
         config.animation,
         Shaders {
             fade: ShaderId::custom(0),
             grid: ShaderId::custom(1),
-            window_border: border(config.shaders.window_border)?,
-            viewport_border: border(config.shaders.viewport_border)?,
+            window_border: border(config.shaders.window_border.as_deref())?,
+            viewport_border: border(config.shaders.viewport_border.as_deref())?,
         },
     )?;
     wm.set_theme(
@@ -281,7 +307,7 @@ mod tests {
             serde_saphyr::from_str(EXAMPLE).expect("bundled configuration must parse");
         assert_eq!(example, Config::default());
         let mut options = Options::default();
-        apply(example, &mut options).expect("default configuration must apply");
+        apply(&example, &mut options).expect("default configuration must apply");
         assert_eq!(options.im_module.as_deref(), Some("fcitx".as_ref()));
         crate::check_keymap(&options.keyboard).expect("valid default keymap");
     }
@@ -295,7 +321,7 @@ mod tests {
         assert_eq!(config.shortcuts.terminal, "Ctrl+Alt+T");
         assert_eq!(config.shortcuts.pan, "Mod");
         let mut options = Options::default();
-        apply(config, &mut options).expect("partial configuration must apply");
+        apply(&config, &mut options).expect("partial configuration must apply");
         assert_eq!(options.keyboard.repeat_rate, 0);
         assert_eq!(options.keyboard.repeat_delay_ms, 600);
         assert!(options.im_module.is_none());
@@ -314,7 +340,7 @@ mod tests {
     #[test]
     fn reload_preserves_pending_changes_until_reverted() {
         let initial = Config::default();
-        let wm = apply(initial.clone(), &mut Options::default()).expect("valid defaults");
+        let wm = apply(&initial, &mut Options::default()).expect("valid defaults");
         let mut next = initial.clone();
         next.grid = [24, 24];
         next.physical_seats[0].name = "Local".into();
@@ -352,7 +378,7 @@ mod tests {
             },
         ] {
             let saved = options.use_saved_outputs();
-            let wm = apply(cfg.clone(), &mut options).expect("apply");
+            let wm = apply(&cfg, &mut options).expect("apply");
             let mut next = cfg.clone();
             next.outputs[0].sync = false;
             let (active, _, report) = prepare(&cfg, next, &wm.shaders, saved).expect("reload");
@@ -360,6 +386,8 @@ mod tests {
             assert!(report.changed.is_empty());
             assert_eq!(report.restart, ["outputs"]);
             assert!(options.output.is_none() && options.secondary.is_empty());
+            assert!(options.scheduling.outputs.is_empty());
+            assert!(report.scheduling.outputs.is_empty());
         }
     }
 
@@ -410,7 +438,7 @@ mod tests {
             if let Ok(config) = serde_saphyr::from_str::<Config>(text) {
                 let mut options = Options::default();
                 assert!(
-                    apply(config, &mut options).is_err()
+                    apply(&config, &mut options).is_err()
                         || crate::check_keymap(&options.keyboard).is_err(),
                     "accepted {text}",
                 );

@@ -133,11 +133,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     self.desktop.dirty |= Damage::TREE;
                 }
                 WlEvent::SurfaceCommitted(commit) => {
-                    let response = commit.after_callback.and_then(|sent| {
-                        self.notified
-                            .get_mut(&commit.surface)
-                            .map(|state| (state, sent))
-                    });
+                    let response = self.callbacks.response(&commit);
                     if let Some(event) = self.desktop.commit(
                         &self.renderer,
                         &mut self.control,
@@ -146,13 +142,12 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     )? {
                         updates.push((0, event));
                     }
-                    if let Some((state, sent)) = response {
-                        state.observe(sent);
+                    if let Some(observe) = response {
+                        observe();
                     }
                 }
                 WlEvent::SurfaceDestroyed(surface) => {
-                    self.notified.remove(&surface);
-                    self.captured.remove(&surface);
+                    self.callbacks.forget(&surface);
                     self.desktop.destroy_surface(&surface);
                     self.controls.surface_destroyed(&surface);
                 }

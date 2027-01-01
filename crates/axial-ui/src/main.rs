@@ -1,10 +1,7 @@
-use axial_config::{Config, edit, user_path};
+use axial_config::user_path;
 use axial_ui::pages::{self, Page};
 use clap::Parser;
-use std::{
-    error::Error,
-    path::{Path, PathBuf},
-};
+use std::{error::Error, path::PathBuf};
 
 #[derive(Parser)]
 #[command(version)]
@@ -28,25 +25,13 @@ enum Operation {
     },
 }
 
-fn validate(path: &Path) -> Result<(), Box<dyn Error>> {
-    axial_ui::query_axial([
-        "--check-config".as_ref(),
-        "--config".as_ref(),
-        path.as_os_str(),
-    ])?;
-    Ok(())
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     let (page, path) = match Operation::parse() {
         Operation::Info { config } => (Page::Info, config),
         Operation::Settings { config } => (Page::Appearance, config),
         Operation::GlobalShortcuts { config } => {
             let prompt = serde_json::from_reader(std::io::stdin().lock())?;
-            let original = edit::update(validate, &config, None)?;
-            if !pages::global_shortcuts(prompt, original, move |change| {
-                edit::update(validate, &config, change).map_err(|e| e.to_string())
-            })? {
+            if !pages::global_shortcuts(prompt, config)? {
                 std::process::exit(2);
             }
             return Ok(());
@@ -54,10 +39,5 @@ fn main() -> Result<(), Box<dyn Error>> {
         Operation::Panel { initial, output } => return axial_ui::run(initial, output),
     };
     let path = path.or_else(user_path).ok_or("Cannot locate config.yaml")?;
-    pages::run(
-        page,
-        std::path::absolute(&path)?,
-        Config::default(),
-        move |change| edit::update(validate, &path, change).map_err(|e| e.to_string()),
-    )
+    pages::run(page, std::path::absolute(path)?)
 }

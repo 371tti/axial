@@ -1,18 +1,14 @@
 use super::*;
-use axial_config::EXAMPLE;
+use axial_config::{EXAMPLE, edit::load};
 use std::path::Path;
 
-fn update(path: &Path, change: Option<(Config, Config)>) -> Result<Config, Box<dyn Error>> {
-    axial_config::edit::update(
-        |file| {
-            let (config, _) = Config::load(Some(file), true)?;
-            crate::check_keymap(&config.keyboard)?;
-            apply(config, &mut Options::default())?;
-            Ok(())
-        },
-        path,
-        change,
-    )
+fn save(path: &Path, original: &Config, next: &Config) -> Result<(), Box<dyn Error>> {
+    axial_config::edit::save(path, original, next, |file| {
+        let (config, _) = Config::load(Some(file), true)?;
+        crate::check_keymap(&config.keyboard)?;
+        apply(&config, &mut Options::default())?;
+        Ok(())
+    })
 }
 
 #[test]
@@ -20,7 +16,7 @@ fn editing_the_example_keeps_comments_and_rejects_stale_writes() {
     let dir = tempfile::tempdir().expect("config directory");
     let path = dir.path().join("config.yaml");
     fs::write(&path, EXAMPLE).expect("default config");
-    let old = update(&path, None).expect("read");
+    let old = load(&path).expect("read");
     let new = Config {
         mcp: false,
         rd_server: Some("127.0.0.1".parse().expect("loopback")),
@@ -57,11 +53,11 @@ fn editing_the_example_keeps_comments_and_rejects_stale_writes() {
         thumbnail_fps: Some(10),
         ..old.clone()
     };
-    update(&path, Some((old.clone(), new.clone()))).expect("edit");
+    save(&path, &old, &new).expect("edit");
     let saved = fs::read_to_string(&path).expect("saved config");
     assert!(saved.contains("# relative follows the XDG Settings portal"));
     assert!(saved.contains("# Move, zoom, resize and visibility transitions"));
-    let wm = apply(old.clone(), &mut Options::default()).expect("WM");
+    let wm = apply(&old, &mut Options::default()).expect("WM");
     let (written, _) = Config::load(Some(&path), true).expect("edited YAML");
     let (live, _, report) = prepare(&old, written.clone(), &wm.shaders, true).expect("hot reload");
     assert!(report.restart.is_empty());
@@ -87,10 +83,10 @@ fn editing_the_example_keeps_comments_and_rejects_stale_writes() {
     ] {
         assert!(report.changed.contains(&key), "missing live setting {key}");
     }
-    assert!(update(&path, Some((old.clone(), old.clone()))).is_err());
-    assert_eq!(update(&path, None).expect("reread"), new);
-    update(&path, Some((new, old.clone()))).expect("reset");
-    assert_eq!(update(&path, None).expect("reset config"), old);
+    assert!(save(&path, &old, &old).is_err());
+    assert_eq!(load(&path).expect("reread"), new);
+    save(&path, &new, &old).expect("reset");
+    assert_eq!(load(&path).expect("reset config"), old);
 }
 
 #[test]
@@ -98,7 +94,7 @@ fn session_and_mcp_edits_preserve_the_example_and_reset_cleanly() {
     let dir = tempfile::tempdir().expect("config directory");
     let path = dir.path().join("config.yaml");
     fs::write(&path, EXAMPLE).expect("example");
-    let old = update(&path, None).expect("read");
+    let old = load(&path).expect("read");
     let new = Config {
         rotations: std::collections::BTreeMap::from([("DP-2".into(), 270)]),
         subpixel: std::collections::BTreeMap::from([(
@@ -133,12 +129,12 @@ fn session_and_mcp_edits_preserve_the_example_and_reset_cleanly() {
         },
         ..old.clone()
     };
-    update(&path, Some((old.clone(), new.clone()))).expect("edit");
-    assert_eq!(update(&path, None).expect("reread"), new);
+    save(&path, &old, &new).expect("edit");
+    assert_eq!(load(&path).expect("reread"), new);
     let saved = fs::read_to_string(&path).expect("saved config");
     assert!(saved.contains("# Pointer moves only"));
-    update(&path, Some((new, old.clone()))).expect("restore");
-    assert_eq!(update(&path, None).expect("restored"), old);
+    save(&path, &new, &old).expect("restore");
+    assert_eq!(load(&path).expect("restored"), old);
 }
 
 #[test]
@@ -146,19 +142,19 @@ fn gpu_override_is_restart_only_and_automatic_removes_it() {
     let dir = tempfile::tempdir().expect("config directory");
     let path = dir.path().join("config.yaml");
     fs::write(&path, EXAMPLE).expect("default config");
-    let auto = update(&path, None).expect("read");
+    let auto = load(&path).expect("read");
     let manual = Config {
         gpu: Some("/dev/dri/by-path/pci-0000:00:02.0-render".into()),
         ..auto.clone()
     };
-    update(&path, Some((auto.clone(), manual.clone()))).expect("pin");
-    assert_eq!(update(&path, None).expect("read pin"), manual);
+    save(&path, &auto, &manual).expect("pin");
+    assert_eq!(load(&path).expect("read pin"), manual);
     let (saved, _) = Config::load(Some(&path), true).expect("saved");
-    let wm = apply(Config::default(), &mut Options::default()).expect("WM");
+    let wm = apply(&Config::default(), &mut Options::default()).expect("WM");
     let (live, _, report) = prepare(&Config::default(), saved, &wm.shaders, true).expect("reload");
     assert_eq!(report.restart, ["gpu"]);
     assert_eq!(live.gpu, None);
-    update(&path, Some((manual, auto))).expect("automatic");
+    save(&path, &manual, &auto).expect("automatic");
     let saved = fs::read_to_string(&path).expect("saved");
     assert!(!saved.lines().any(|line| line.starts_with("gpu:")));
     assert!(saved.contains("# gpu: /dev/dri/by-path/"));
@@ -169,16 +165,16 @@ fn display_selection_round_trips_and_waits_for_restart() {
     let dir = tempfile::tempdir().expect("config directory");
     let path = dir.path().join("config.yaml");
     fs::write(&path, EXAMPLE).expect("default config");
-    let auto = update(&path, None).expect("load automatic config");
+    let auto = load(&path).expect("load automatic config");
     let mut fixed = auto.clone();
     fixed.outputs = serde_saphyr::from_str(
         "- { connector: card1-DP-1 }\n- { connector: card2-DP-1, hz: 60, origin: [-1920, 0], sync: false, sync_priority: -1, sync_period_us: 20000 }",
     )
     .expect("mixed-card layout");
-    update(&path, Some((auto.clone(), fixed.clone()))).expect("save outputs");
+    save(&path, &auto, &fixed).expect("save outputs");
     let (saved, _) = Config::load(Some(&path), true).expect("saved");
     let mut session = Options::default();
-    let wm = apply(saved.clone(), &mut session).expect("startup");
+    let wm = apply(&saved, &mut session).expect("startup");
     assert_eq!(session.output.as_ref(), fixed.outputs.first());
     assert_eq!(session.secondary, fixed.outputs[1..]);
     let (active, _, report) =
@@ -199,10 +195,10 @@ fn display_selection_round_trips_and_waits_for_restart() {
             .map(|us| us.get()),
         Some(20000)
     );
-    update(&path, Some((fixed, reordered.clone()))).expect("change primary");
-    assert_eq!(update(&path, None).expect("reread"), reordered);
-    update(&path, Some((reordered, auto.clone()))).expect("restore automatic");
-    assert_eq!(update(&path, None).expect("reread"), auto);
+    save(&path, &fixed, &reordered).expect("change primary");
+    assert_eq!(load(&path).expect("reread"), reordered);
+    save(&path, &reordered, &auto).expect("restore automatic");
+    assert_eq!(load(&path).expect("reread"), auto);
     assert!(
         fs::read_to_string(&path)
             .expect("config")
@@ -216,22 +212,22 @@ fn invalid_edits_never_replace_the_file() {
     let path = dir.path().join("config.yaml");
     let source = "theme: fixed # original\n";
     fs::write(&path, source).expect("write settings");
-    let old = update(&path, None).expect("read settings");
+    let old = load(&path).expect("read settings");
     let mut next = old.clone();
     next.single_seat_apps.push(path.clone());
-    assert!(update(&path, Some((old.clone(), next))).is_err());
+    assert!(save(&path, &old, &next).is_err());
     assert_eq!(fs::read_to_string(&path).expect("unchanged file"), source);
     let mut next = old.clone();
     next.unfocused_border_color = Some([0.0, 1.1, 1.0]);
-    assert!(update(&path, Some((old.clone(), next))).is_err());
+    assert!(save(&path, &old, &next).is_err());
     assert_eq!(fs::read_to_string(&path).expect("unchanged file"), source);
     let mut next = old.clone();
     next.shortcuts.terminal = next.shortcuts.close.clone();
-    assert!(update(&path, Some((old.clone(), next))).is_err());
+    assert!(save(&path, &old, &next).is_err());
     assert_eq!(fs::read_to_string(&path).expect("unchanged file"), source);
     let mut next = old.clone();
     next.shaders.grid = Some("missing.slang".into());
-    assert!(update(&path, Some((old, next))).is_err());
+    assert!(save(&path, &old, &next).is_err());
     assert_eq!(fs::read_to_string(&path).expect("unchanged file"), source);
 }
 
@@ -241,7 +237,7 @@ fn application_edits_preserve_arguments_media_overrides_and_palette_spaces() {
     let dir = tempfile::tempdir().expect("config directory");
     let path = dir.path().join("config.yaml");
     fs::write(&path, EXAMPLE).expect("example");
-    let before = update(&path, None).expect("read");
+    let before = load(&path).expect("read");
     let mut next = before.clone();
     next.shortcuts.commands.remove("Mod+Enter");
     next.shortcuts.commands.insert(
@@ -258,8 +254,8 @@ fn application_edits_preserve_arguments_media_overrides_and_palette_spaces() {
         .insert("F13".into(), Some(KeyAction::Media(Media::PlayPause)));
     next.shortcuts.commands.insert("MicMute".into(), None);
     next.shortcuts.wmc.insert("Mod+R".into(), "resize ".into());
-    update(&path, Some((before, next.clone()))).expect("apply commands");
-    assert_eq!(update(&path, None).expect("reload"), next);
+    save(&path, &before, &next).expect("apply commands");
+    assert_eq!(load(&path).expect("reload"), next);
 }
 
 #[test]
@@ -269,7 +265,7 @@ fn reload_detects_shader_changes_at_the_same_path() -> Result<(), Box<dyn Error>
     let mut config = Config::default();
     config.shaders.window_border = Some(file.clone());
     fs::write(&file, include_str!("../../examples/shaders/focus.slang"))?;
-    let initial = apply(config.clone(), &mut Options::default())?;
+    let initial = apply(&config, &mut Options::default())?;
 
     fs::write(&file, include_str!("../../examples/shaders/viewport.slang"))?;
     let (_, updated, report) = prepare(&config, config.clone(), &initial.shaders, true)?;
@@ -299,7 +295,7 @@ fn writes_relative_shader_paths_and_complex_shortcuts() {
         include_str!("../../examples/shaders/grid.slang"),
     )
     .expect("grid shader");
-    let old = update(&path, None).expect("defaults");
+    let old = load(&path).expect("defaults");
     let mut new = old.clone();
     new.shaders.window_border = Some(file.into());
     new.shaders.viewport_border = Some("viewport.slang".into());
@@ -308,17 +304,17 @@ fn writes_relative_shader_paths_and_complex_shortcuts() {
     new.shortcuts.screenshot_editor = vec!["my-editor".into(), "--file".into(), "-".into()];
     new.accent = Some([33. / 255., 137. / 255., 227. / 255.]);
     new.unfocused_border_color = None;
-    update(&path, Some((old.clone(), new.clone()))).expect("save");
-    assert_eq!(update(&path, None).expect("reload"), new);
-    update(&path, Some((new, old.clone()))).expect("restore defaults");
-    assert_eq!(update(&path, None).expect("reread"), old);
+    save(&path, &old, &new).expect("save");
+    assert_eq!(load(&path).expect("reload"), new);
+    save(&path, &new, &old).expect("restore defaults");
+    assert_eq!(load(&path).expect("reread"), old);
 }
 
 #[test]
 fn saving_without_a_file_adds_only_overrides() {
     let dir = tempfile::tempdir().expect("config directory");
     let path = dir.path().join("sub/config.yaml");
-    let old = update(&path, None).expect("defaults");
+    let old = load(&path).expect("defaults");
     let new = Config {
         animation: axial_config::AnimationConfig {
             easing: [0., 0., 1., 1.],
@@ -330,8 +326,8 @@ fn saving_without_a_file_adds_only_overrides() {
         },
         ..old.clone()
     };
-    update(&path, Some((old.clone(), new.clone()))).expect("write");
-    assert_eq!(update(&path, None).expect("read"), new);
+    save(&path, &old, &new).expect("write");
+    assert_eq!(load(&path).expect("read"), new);
     assert!(
         !fs::read_to_string(&path)
             .expect("new config")

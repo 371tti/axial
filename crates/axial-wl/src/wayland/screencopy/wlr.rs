@@ -1,5 +1,7 @@
 //! Version 1 offers a single, tightly packed SHM buffer per frame.
-use super::{CaptureSource, CopyFrame, CopyRequest, ProtocolState, Region, full_region};
+use super::{
+    CopyFrame, CopyRequest, Destination, ProtocolState, Region, SourceBinding, full_region,
+};
 use smithay::reexports::{
     wayland_protocols_wlr::screencopy::v1::server::{
         zwlr_screencopy_frame_v1 as frame, zwlr_screencopy_manager_v1 as manager,
@@ -8,14 +10,13 @@ use smithay::reexports::{
         Client, DataInit, Dispatch, DisplayHandle, Resource, protocol::wl_shm::Format,
     },
 };
-use std::sync::{Mutex, Weak};
+use std::sync::Mutex;
 
 pub(super) use frame::ZwlrScreencopyFrameV1 as Frame;
 pub(super) use manager::ZwlrScreencopyManagerV1 as Manager;
 
 struct Offer {
-    viewport: CaptureSource,
-    generation: Weak<()>,
+    binding: SourceBinding,
     cursor: bool,
     region: Region,
 }
@@ -59,19 +60,16 @@ impl Dispatch<Manager, ()> for ProtocolState {
             } => (frame, overlay_cursor, output, Some([x, y, width, height])),
             _ => return,
         };
-        let offer = state
-            .output_source(&output)
-            .and_then(|(viewport, generation)| {
-                let region = clip(state.copies.targets[&viewport].size, region)?;
-                // A wl_shm_pool size is a signed 32-bit byte count.
-                region.size.w.checked_mul(region.size.h)?.checked_mul(4)?;
-                Some(Offer {
-                    viewport,
-                    generation,
-                    cursor: cursor != 0,
-                    region,
-                })
-            });
+        let offer = state.output_source(&output).and_then(|(binding, size)| {
+            let region = clip(size, region)?;
+            // A wl_shm_pool size is a signed 32-bit byte count.
+            region.size.w.checked_mul(region.size.h)?.checked_mul(4)?;
+            Some(Offer {
+                binding,
+                cursor: cursor != 0,
+                region,
+            })
+        });
         let size = offer.as_ref().map(|o| o.region.size);
         let frame = init.init(frame, Mutex::new(offer));
         if let Some(size) = size {
@@ -108,19 +106,17 @@ impl Dispatch<Frame, Mutex<Option<Offer>>> for ProtocolState {
             frame.post_error(frame::Error::AlreadyUsed, "frame already used");
             return;
         };
-        if !state.current_source(offer.viewport, &offer.generation) {
+        if state.copies.target(&offer.binding).is_none() {
             frame.failed();
             return;
         }
         state.copies.enqueue(CopyRequest {
             update: Default::default(),
-            viewport: offer.viewport,
-            generation: offer.generation,
+            binding: offer.binding,
             cursor: offer.cursor,
-            size: state.copies.targets[&offer.viewport].size,
-            frame: std::rc::Rc::new(CopyFrame::Wlr(frame.clone(), offer.region)),
-            buffer,
-            destination: None,
+            region: offer.region,
+            frame: std::rc::Rc::new(CopyFrame::Wlr(frame.clone())),
+            destination: Destination::Shm(buffer),
         });
     }
 }

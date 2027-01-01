@@ -226,7 +226,7 @@ fn detached_tab_tracks_the_pointer_and_drops_on_the_window_below() -> Result<()>
         ..Default::default()
     };
     let mut server = Runtime::new(
-        crate::config::apply(config, &mut Options::default())?.wm,
+        crate::config::apply(&config, &mut Options::default())?.wm,
         Renderer::new(MODE.width, MODE.height, None)?,
         axial_management::Rect::new([0; 2], [MODE.width, MODE.height])
             .expect("valid test viewport"),

@@ -201,9 +201,9 @@ fn review(original: &axial_config::Shortcuts, rows: &[Assignment]) -> Memo<Revie
 
 pub fn global_shortcuts(
     prompt: ShortcutPrompt,
-    original: Preferences,
-    edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
+    path: PathBuf,
 ) -> Result<bool, Box<dyn std::error::Error>> {
+    let original = edit::load(&path)?;
     register_fonts()?;
     let saved = Rc::new(Cell::new(false));
     let accepted = saved.clone();
@@ -216,14 +216,14 @@ pub fn global_shortcuts(
         .app_id("axial-shortcuts")
         .title("Global shortcuts · Axial")
         .size(720, height)
-        .run(move || chooser(prompt, original, edit, accepted))?;
+        .run(move || chooser(prompt, original, path, accepted))?;
     Ok(saved.get())
 }
 
 fn chooser(
     prompt: ShortcutPrompt,
     original: Preferences,
-    edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
+    path: PathBuf,
     accepted: Rc<Cell<bool>>,
 ) -> Div {
     let palette = axial_config::appearance::Appearance::fixed(original.accent)
@@ -280,7 +280,7 @@ fn chooser(
     let save = move || {
         let mut next = original.clone();
         next.shortcuts.global = review.with(|r| r.grants.clone());
-        edit(Some((original.clone(), next))).map(|_| ())
+        save_file(&path, &original, &next)
     };
     let label = move || {
         review.with(|r| {

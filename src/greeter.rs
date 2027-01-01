@@ -84,7 +84,7 @@ impl GreeterArgs {
             headless: self.headless,
             ..Default::default()
         };
-        let candidate = config::apply(config, &mut options)?;
+        let candidate = config::apply(&config, &mut options)?;
         crate::check_keymap(&options.keyboard)?;
         options.shaders = candidate.shaders;
         runtime::run(candidate.wm, options, runtime::Startup::Greeter { socket })

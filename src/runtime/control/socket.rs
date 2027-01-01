@@ -1,20 +1,197 @@
-//! Control v1 framing and grammar. Only typed operations cross into the event loop.
+//! Control v1 sockets, framing and grammar. Only typed operations cross into the event loop.
 use super::{
-    Access, Action, Answer, Command, Reply, Request, SeatInput, ViewRequest, ViewportIcon,
+    Access, Action, Answer, Command, KeyboardConfig, Reply, Runtime, SeatInput, ViewRequest,
+    ViewportIcon, WindowManager, respond,
 };
-use crate::Result;
+use crate::{Result, stats::Wake};
 use axial_management::control::{self, CameraCommand, valid_name};
-use calloop::channel;
-use nix::sys::socket::{ControlMessage, MsgFlags, sendmsg};
+use calloop::{EventLoop, Interest, Mode, PostAction, channel, generic::Generic};
+use nix::sys::socket::{ControlMessage, MsgFlags, getsockopt, sendmsg, sockopt::PeerCredentials};
+use smallvec::SmallVec;
+use smithay::reexports::wayland_server::ListeningSocket;
 use std::{
+    collections::HashSet,
     io::{self, BufRead, BufReader, Read, Write},
+    ops::Range,
     os::{
         fd::{AsRawFd, OwnedFd},
-        unix::net::UnixStream,
+        unix::{fs::MetadataExt, net::UnixStream},
     },
     sync::mpsc,
     time::Duration,
 };
+
+// A listener offers a range of seats. A connection owns one of them.
+#[derive(Clone, Copy)]
+enum Endpoint<T> {
+    Views,
+    Seat(T, Access),
+}
+
+enum Request {
+    Views(ViewRequest, Answer),
+    Seat(usize, Command, Answer),
+    Disconnect(usize, Access),
+}
+
+impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
+    pub(in crate::runtime) fn register_controls(
+        &mut self,
+        event_loop: &EventLoop<'_, Self>,
+        keyboard: &KeyboardConfig,
+        names: &[String],
+        reserved: usize,
+        capture: bool,
+        headless: bool,
+    ) -> Result<()> {
+        if !capture && names.is_empty() && reserved == 0 {
+            return Ok(());
+        }
+        let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("missing XDG_RUNTIME_DIR")?;
+        let dir = std::fs::metadata(&runtime)?;
+        if dir.uid() != nix::unistd::geteuid().as_raw() || dir.mode() & 0o077 != 0 {
+            return Err(
+                "control sockets require a private XDG_RUNTIME_DIR owned by the user".into(),
+            );
+        }
+        let primary_input = names.iter().any(|s| s == "seat0");
+        if primary_input && !headless {
+            return Err("--agent seat0 requires --headless".into());
+        }
+        let mut unique: HashSet<_> = self
+            .controls
+            .seats
+            .iter()
+            .map(|seat| seat.name.as_str())
+            .filter(|&name| name != "seat0")
+            .collect();
+        for name in names {
+            if (capture && name == "views")
+                || (reserved > 0 && (name == "pool" || name.starts_with("reserved-")))
+                || !unique.insert(name)
+                || !valid_name(name)
+            {
+                return Err(format!("invalid or duplicate agent seat {name:?}").into());
+            }
+        }
+        let tx = Self::control_channel(event_loop)?;
+        let listen = |name: &str, endpoint| Self::listen(event_loop, &tx, name, endpoint);
+        if capture || primary_input {
+            let access = if primary_input {
+                Access::Control
+            } else {
+                Access::Observe
+            };
+            listen("seat0", Endpoint::Seat(0..1, access))?;
+        }
+        for name in names.iter().filter(|s| *s != "seat0") {
+            let id = self.create_viewport(name, self.desktop.size, ViewportIcon::Virtual)?;
+            let index = self.register_seat(name.clone(), Some(id), keyboard)?;
+            listen(name, Endpoint::Seat(index..index + 1, Access::Control))?;
+        }
+        if reserved > 0 {
+            let start = self.controls.seats.len();
+            self.controls.pool_start = Some(start);
+            for n in 1..=reserved {
+                self.register_seat(format!("reserved-{n}"), None, keyboard)?;
+            }
+            listen(
+                "pool",
+                Endpoint::Seat(start..start + reserved, Access::Control),
+            )?;
+        }
+        if capture {
+            listen("views", Endpoint::Views)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::runtime) fn register_greeter_controls(
+        &self,
+        event_loop: &EventLoop<'_, Self>,
+    ) -> Result<()> {
+        let tx = Self::control_channel(event_loop)?;
+        Self::listen(event_loop, &tx, "views", Endpoint::Views)?;
+        Self::listen(
+            event_loop,
+            &tx,
+            "pool",
+            Endpoint::Seat(0..1, Access::Control),
+        )
+    }
+
+    fn control_channel(event_loop: &EventLoop<'_, Self>) -> Result<channel::Sender<Request>> {
+        let handle = event_loop.handle();
+        let (tx, rx) = channel::channel::<Request>();
+        handle.insert_source(rx, |msg, _, rt| {
+            rt.wake |= Wake::CONTROL;
+            if let channel::Event::Msg(request) = msg {
+                rt.process(|rt| match request {
+                    Request::Views(view, answer) => respond(answer, rt.view_request(view)),
+                    Request::Seat(index, command, answer) => {
+                        rt.seat_request(index, command, answer)
+                    }
+                    Request::Disconnect(index, access) => rt.disconnect(index, access),
+                });
+            }
+        })?;
+        Ok(tx)
+    }
+
+    fn listen(
+        event_loop: &EventLoop<'_, Self>,
+        tx: &channel::Sender<Request>,
+        name: &str,
+        endpoint: Endpoint<Range<usize>>,
+    ) -> Result<()> {
+        let socket = format!("axial-{name}.sock");
+        let listener = ListeningSocket::bind(&socket)?;
+        eprintln!("Axial {name} socket {socket}");
+        let tx = tx.clone();
+        event_loop.handle().insert_source(
+            Generic::new(listener, Interest::READ, Mode::Level),
+            move |_, listener, rt| {
+                rt.wake |= Wake::CONTROL;
+                let Some(stream) = listener.accept()? else {
+                    return Ok(PostAction::Continue);
+                };
+                if let Some(login) = &rt.greeter {
+                    let peer = getsockopt(&stream, PeerCredentials)?;
+                    if !login.owns_rd(peer.pid() as u32) {
+                        return Ok(PostAction::Continue);
+                    }
+                }
+                let connection = match &endpoint {
+                    Endpoint::Views => Endpoint::Views,
+                    Endpoint::Seat(indices, access) => {
+                        let Some(index) = indices.clone().find(|&i| {
+                            !rt.controls.seats[i].connected
+                                && (i == 0 || !rt.physical_seats.contains(&i))
+                        }) else {
+                            return Ok(PostAction::Continue);
+                        };
+                        // Reserve before the first claim, until Disconnect is processed.
+                        rt.controls.seats[index].connected = true;
+                        Endpoint::Seat(index, *access)
+                    }
+                };
+                let tx = tx.clone();
+                std::thread::Builder::new()
+                    .name(socket.clone())
+                    .spawn(move || {
+                        if let Err(err) = serve(stream, connection, &tx) {
+                            eprintln!("axial: control connection: {err}");
+                        }
+                        if let Endpoint::Seat(index, access) = connection {
+                            let _ = tx.send(Request::Disconnect(index, access));
+                        }
+                    })?;
+                Ok(PostAction::Continue)
+            },
+        )?;
+        Ok(())
+    }
+}
 
 fn name(value: &str) -> Result<String> {
     if !valid_name(value) {
@@ -23,30 +200,34 @@ fn name(value: &str) -> Result<String> {
     Ok(value.into())
 }
 
+// The longest fixed-arity request has four fields. Keep a fifth to reject
+// trailing arguments. Text and WMC consume the original payload instead.
+fn words(fields: std::str::SplitAsciiWhitespace<'_>) -> SmallVec<[&str; 5]> {
+    fields.take(5).collect()
+}
+
 fn view(line: &str) -> Result<ViewRequest> {
-    Ok(
-        match line.split_ascii_whitespace().collect::<Vec<_>>().as_slice() {
-            ["list"] => ViewRequest::List,
-            ["mcp"] => ViewRequest::Mcp,
-            ["current"] => ViewRequest::Current,
-            ["open", value] => ViewRequest::Open((*value).into()),
-            ["create", value, extent, tag @ ..] => {
-                let icon = match tag {
-                    [] => ViewportIcon::Virtual,
-                    ["mcp"] => ViewportIcon::Mcp,
-                    ["rd"] => ViewportIcon::Remote,
-                    _ => return Err("expected a viewport icon of mcp or rd".into()),
-                };
-                let (w, h) = extent.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
-                ViewRequest::Create(name(value)?, [w.parse()?, h.parse()?], icon)
-            }
-            _ => {
-                return Err(
-                    "expected list, current, open NAME or create NAME WIDTHxHEIGHT [mcp|rd]".into(),
-                );
-            }
-        },
-    )
+    Ok(match words(line.split_ascii_whitespace()).as_slice() {
+        ["list"] => ViewRequest::List,
+        ["mcp"] => ViewRequest::Mcp,
+        ["current"] => ViewRequest::Current,
+        ["open", value] => ViewRequest::Open((*value).into()),
+        ["create", value, extent, tag @ ..] => {
+            let icon = match tag {
+                [] => ViewportIcon::Virtual,
+                ["mcp"] => ViewportIcon::Mcp,
+                ["rd"] => ViewportIcon::Remote,
+                _ => return Err("expected a viewport icon of mcp or rd".into()),
+            };
+            let (w, h) = extent.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
+            ViewRequest::Create(name(value)?, [w.parse()?, h.parse()?], icon)
+        }
+        _ => {
+            return Err(
+                "expected list, current, open NAME or create NAME WIDTHxHEIGHT [mcp|rd]".into(),
+            );
+        }
+    })
 }
 
 fn pressed(state: &str) -> Result<bool> {
@@ -81,8 +262,8 @@ fn seat(line: &str) -> Result<Command> {
             }
             Action::Input(SeatInput::Text(text))
         }
-        _ => match (op, fields.collect::<Vec<_>>().as_slice()) {
-            ("attach", [value]) => Action::Assign(Some((*value).into())),
+        _ => match (op, words(fields).as_slice()) {
+            ("attach", [value]) => Action::Attach((*value).into()),
             ("info", []) => Action::Info,
             ("viewports", []) => Action::Viewports,
             ("windows", []) => Action::Windows,
@@ -131,23 +312,23 @@ fn seat(line: &str) -> Result<Command> {
                 Action::Input(SeatInput::Scroll(delta))
             }
             _ if target.is_some() => return Err("expected attach or input".into()),
-            ("claim", [value]) => Action::Claim(name(value)?),
-            ("create", [value]) => Action::Create(name(value)?),
-            ("destroy", [value]) => Action::Destroy((*value).into()),
-            ("detach", []) => Action::Assign(None),
-            ("list", []) => Action::List,
-            ("capture", []) => Action::Capture(None),
-            ("capture", [value]) => Action::Capture(Some((*value).into())),
+            ("claim", [value]) => return Ok(Command::Claim(name(value)?)),
+            ("create", [value]) => return Ok(Command::Create(name(value)?)),
+            ("destroy", [value]) => return Ok(Command::Destroy((*value).into())),
+            ("detach", []) => return Ok(Command::Detach),
+            ("list", []) => return Ok(Command::List),
+            ("capture", []) => return Ok(Command::Capture(None)),
+            ("capture", [value]) => return Ok(Command::Capture(Some((*value).into()))),
             _ => return Err("invalid command or arguments".into()),
         },
     };
-    Ok(Command { target, action })
+    Ok(Command::Viewport(target, action))
 }
 
-fn parse(index: Option<usize>, line: &str, answer: Answer) -> Result<Request> {
-    Ok(match index {
-        Some(index) => Request::Seat(index, seat(line)?, answer),
-        None => Request::Views(view(line)?, answer),
+fn parse(connection: Endpoint<usize>, line: &str, answer: Answer) -> Result<Request> {
+    Ok(match connection {
+        Endpoint::Seat(index, _) => Request::Seat(index, seat(line)?, answer),
+        Endpoint::Views => Request::Views(view(line)?, answer),
     })
 }
 
@@ -207,16 +388,17 @@ fn write_reply(stream: &mut UnixStream, reply: Reply) -> io::Result<()> {
     }
 }
 
-pub(super) fn serve(
+fn serve(
     stream: UnixStream,
-    index: Option<usize>,
-    access: Access,
+    connection: Endpoint<usize>,
     tx: &channel::Sender<Request>,
 ) -> io::Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let mut stream = BufReader::new(stream);
+    let observe = matches!(connection, Endpoint::Seat(_, Access::Observe));
+    let mut line = String::new();
     loop {
-        let mut line = String::new();
+        line.clear();
         if stream
             .by_ref()
             .take(control::LINE_LIMIT as u64)
@@ -234,12 +416,12 @@ pub(super) fn serve(
             writeln!(stream.get_mut(), "OK {}", control::VERSION)?;
             continue;
         }
-        if line.is_empty() || (access == Access::Observe && !matches!(line, "capture" | "info")) {
+        if line.is_empty() || (observe && !matches!(line, "capture" | "info")) {
             writeln!(stream.get_mut(), "ERR command unavailable")?;
             continue;
         }
         let (answer, rx) = mpsc::channel();
-        let request = match parse(index, line, answer) {
+        let request = match parse(connection, line, answer) {
             Ok(request) => request,
             Err(e) => {
                 write_reply(stream.get_mut(), Reply::Error(e.to_string()))?;
@@ -259,6 +441,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn extra_fields_never_turn_into_a_valid_request() {
+        assert!(view("create test 800x600 rd extra").is_err());
+        assert!(seat("target 1 4 key 38 down extra").is_err());
+    }
+
+    #[test]
     fn target_cannot_be_ignored_or_omitted_for_text() -> Result<()> {
         for line in [
             "target 1 4 capture",
@@ -272,9 +460,8 @@ mod tests {
         let message = " \n日本語  ";
         let json = serde_json::to_string(message)?;
         let command = seat(&format!("target 1 4 text {json}"))?;
-        assert_eq!(command.target, Some((1, 4)));
         assert!(
-            matches!(command.action, Action::Input(SeatInput::Text(value)) if value == message)
+            matches!(command, Command::Viewport(Some((1, 4)), Action::Input(SeatInput::Text(value))) if value == message)
         );
         Ok(())
     }

@@ -43,10 +43,7 @@ pub(super) fn section(live: Draft, height: Signal<f32>) -> Div {
                 draft.reset();
                 draft.message.set("Previous settings restored".into());
             }
-            Err(e) => {
-                draft.failed.set(true);
-                draft.message.set(e);
-            }
+            Err(e) => draft.fail(e),
         });
         let dirty = memo(move || draft.get() != current);
         effect(move || {

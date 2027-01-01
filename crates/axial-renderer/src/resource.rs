@@ -443,26 +443,20 @@ impl Buffer {
         Rc::ptr_eq(&self.memory.gpu, gpu)
     }
 
-    fn map(&self) -> Result<*mut u8> {
-        Ok(unsafe {
-            self.memory
-                .gpu
-                .device
-                .map_memory(
-                    self.memory.handle,
-                    0,
-                    vk::WHOLE_SIZE,
-                    vk::MemoryMapFlags::empty(),
-                )?
-                .cast()
+    // The exclusive borrow prevents a second map while a transfer is active.
+    fn map(&mut self) -> Result<Mapping<'_>> {
+        let data = unsafe {
+            self.memory.gpu.device.map_memory(
+                self.memory.handle,
+                0,
+                vk::WHOLE_SIZE,
+                vk::MemoryMapFlags::empty(),
+            )?
+        };
+        Ok(Mapping {
+            buffer: self,
+            data: data.cast(),
         })
-    }
-
-    fn range(&self) -> vk::MappedMemoryRange<'_> {
-        vk::MappedMemoryRange::default()
-            .memory(self.memory.handle)
-            .offset(0)
-            .size(vk::WHOLE_SIZE)
     }
 
     pub fn allocation_size(&self) -> u64 {
@@ -477,54 +471,69 @@ impl Buffer {
     ) -> Result<()> {
         // An interrupted client copy must not overwrite any pending pixels.
         let len = areas.byte_len();
-        let data = self.map()?;
-        let result = (|| {
-            let mapped = unsafe { slice::from_raw_parts_mut(data.cast(), self.capacity) };
-            let mut scratch = Vec::<u8>::new();
-            let (dest, patch) = match target {
-                StagingWrite::Packed(offset) => (&mut mapped[offset..offset + len], None),
-                StagingWrite::Patch { offset, block } => {
-                    scratch.try_reserve_exact(len)?;
-                    (
-                        &mut scratch.spare_capacity_mut()[..len],
-                        Some((&mut mapped[offset..], block)),
-                    )
-                }
-            };
-            let start = dest.as_ptr().cast::<u8>();
-            let mut written = fill(areas.rects(), dest)?;
-            if written.as_ptr() != start || written.len() != len {
-                return Err("incomplete texture staging write".into());
+        let mapping = self.map()?;
+        let mapped =
+            unsafe { slice::from_raw_parts_mut(mapping.data.cast(), mapping.buffer.capacity) };
+        let mut scratch = Vec::<u8>::new();
+        let (dest, patch) = match target {
+            StagingWrite::Packed(offset) => (&mut mapped[offset..offset + len], None),
+            StagingWrite::Patch { offset, block } => {
+                scratch.try_reserve_exact(len)?;
+                (
+                    &mut scratch.spare_capacity_mut()[..len],
+                    Some((&mut mapped[offset..], block)),
+                )
             }
-            if let Some((block, Area([left, top, right, _]))) = patch {
-                let stride = (right - left) as usize * 4;
-                for &[x, y, r, b] in areas.rects() {
-                    let width = (r - x) as usize * 4;
-                    for row in y..b {
-                        let i = (row - top) as usize * stride + (x - left) as usize * 4;
-                        block[i..i + width].write_copy_of_slice(&written[..width]);
-                        written = &mut written[width..];
-                    }
+        };
+        let start = dest.as_ptr().cast::<u8>();
+        let mut written = fill(areas.rects(), dest)?;
+        if written.as_ptr() != start || written.len() != len {
+            return Err("incomplete texture staging write".into());
+        }
+        if let Some((block, Area([left, top, right, _]))) = patch {
+            let stride = (right - left) as usize * 4;
+            for &[x, y, r, b] in areas.rects() {
+                let width = (r - x) as usize * 4;
+                for row in y..b {
+                    let i = (row - top) as usize * stride + (x - left) as usize * 4;
+                    block[i..i + width].write_copy_of_slice(&written[..width]);
+                    written = &mut written[width..];
                 }
             }
-            Ok(())
-        })();
-        unsafe { self.memory.gpu.device.unmap_memory(self.memory.handle) };
-        result
+        }
+        Ok(())
     }
 
-    pub fn read<T>(&self, consume: impl FnOnce(&[u8]) -> T) -> Result<T> {
-        let data = self.map()?;
-        let device = &self.memory.gpu.device;
-        let result = (|| {
-            if !self.memory.coherent {
-                unsafe { device.invalidate_mapped_memory_ranges(&[self.range()])? };
-            }
-            // The full buffer has been copied and its submission fence has signalled.
-            Ok(consume(unsafe { slice::from_raw_parts(data, self.len) }))
-        })();
-        unsafe { device.unmap_memory(self.memory.handle) };
-        result
+    pub fn read<T>(&mut self, consume: impl FnOnce(&[u8]) -> T) -> Result<T> {
+        let mapping = self.map()?;
+        let memory = &mapping.buffer.memory;
+        if !memory.coherent {
+            let range = vk::MappedMemoryRange::default()
+                .memory(memory.handle)
+                .size(vk::WHOLE_SIZE);
+            unsafe {
+                memory
+                    .gpu
+                    .device
+                    .invalidate_mapped_memory_ranges(&[range])?
+            };
+        }
+        // The full buffer has been copied and its submission fence has signalled.
+        Ok(consume(unsafe {
+            slice::from_raw_parts(mapping.data, mapping.buffer.len)
+        }))
+    }
+}
+
+struct Mapping<'a> {
+    buffer: &'a mut Buffer,
+    data: *mut u8,
+}
+
+impl Drop for Mapping<'_> {
+    fn drop(&mut self) {
+        let memory = &self.buffer.memory;
+        unsafe { memory.gpu.device.unmap_memory(memory.handle) };
     }
 }
 

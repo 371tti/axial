@@ -34,7 +34,7 @@ pub(super) struct Session {
 pub(super) fn inspect(live: Draft) -> Signal<Option<Result<Option<Session>, String>>> {
     let scope = signal(None);
     let ready = ui_channel(move |result| scope.set(Some(result)));
-    let path = live.path.get_untracked();
+    let path = live.source.path();
     std::thread::spawn(move || {
         ready.send(match path {
             Some(path) => protocol::inspect(&path).map_err(|e| e.to_string()),

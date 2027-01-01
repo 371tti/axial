@@ -124,20 +124,6 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         Ok(())
     }
 
-    fn set_scheduling(&mut self, screens: &mut [Screen], next: Scheduling) -> Scheduling {
-        if self.scheduling.outputs != next.outputs || self.scheduling.clients != next.clients {
-            self.notified.clear();
-            for (screen, config) in screens.iter_mut().zip(&next.outputs) {
-                screen.clock.configure(config);
-            }
-        } else if self.scheduling != next {
-            for state in self.notified.values_mut() {
-                state.timer = None;
-            }
-        }
-        std::mem::replace(&mut self.scheduling, next)
-    }
-
     pub(super) fn apply_settings(
         &mut self,
         frames: &mut Frames<'_>,

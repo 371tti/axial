@@ -1129,7 +1129,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .expect("synchronized clock")
         .at;
     assert_eq!(
-        server.callbacks(&screens, start, None, true, margin, &[]),
+        server.dispatch_callbacks(&screens, start, true, margin, &[]),
         None
     );
     assert!(pending(&server.control));
@@ -1138,7 +1138,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .control
         .finish_frame(0, Some(Duration::from_millis(3002)));
     assert_eq!(
-        server.callbacks(&screens, start, None, true, margin, &[]),
+        server.dispatch_callbacks(&screens, start, true, margin, &[]),
         None
     );
     assert!(!pending(&server.control));
@@ -1159,23 +1159,21 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         }),
     });
     assert_eq!(
-        server.callbacks(
+        server.dispatch_callbacks(
             &screens,
             deadline - Duration::from_nanos(1),
-            None,
             true,
             margin,
             &[]
         ),
         Some(deadline)
     );
-    server.callbacks(&screens, deadline, None, true, margin, &[]);
+    server.dispatch_callbacks(&screens, deadline, true, margin, &[]);
     screens[0].flip = None;
     assert!(!screens[0].dirty && !pending(&server.control));
-    server.callbacks(
+    server.dispatch_callbacks(
         &screens,
         deadline + Duration::from_millis(30),
-        None,
         true,
         margin,
         &[],
@@ -1219,7 +1217,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
         .expect("next tick")
         .at;
     let timer = server
-        .callbacks(&screens, next, None, true, margin, &[])
+        .dispatch_callbacks(&screens, next, true, margin, &[])
         .expect("timed response");
     assert!(next < timer && timer <= q - margin);
     assert!(
@@ -1229,7 +1227,7 @@ fn shm_tree_pixels_hit_testing_and_presentation() -> Result<()> {
             .next()
             .is_some()
     );
-    server.callbacks(&screens, q + margin, None, true, margin, &[]);
+    server.dispatch_callbacks(&screens, q + margin, true, margin, &[]);
     sync(&mut client, &mut server)?;
     assert_eq!(client.frames, [1, 2, 3, 4, 5]);
 

@@ -301,6 +301,48 @@ pub(super) struct Selection {
     pub tick: Instant,
 }
 
+pub(super) type Clocks = smallvec::SmallVec<[(usize, Opportunity); 2]>;
+pub(super) type Ticks = smallvec::SmallVec<[(usize, Instant); 2]>;
+
+// Group by the nominal cadence. Adjusting a frame's preparation time cannot
+// grant a second callback for a tick that was already included in a group.
+pub(super) fn shared(mut clocks: Clocks, after: Instant, previous: &Ticks) -> (Selection, Ticks) {
+    let priority = clocks
+        .iter()
+        .map(|(_, c)| c.priority)
+        .max()
+        .expect("Shared frame callback selection requires at least one synchronized output");
+    clocks.retain(|(_, c)| c.priority == priority);
+    for (id, c) in &mut clocks {
+        let last = previous.iter().find(|(i, _)| i == id).map(|&(_, t)| t);
+        c.advance_to(after, last);
+    }
+    let &(owner, fast) = clocks
+        .iter()
+        .min_by_key(|(id, c)| (c.period, c.nominal, *id))
+        .expect("Priority filtering must retain at least one frame callback owner");
+    let mut target = Selection {
+        at: fast.at,
+        output: owner,
+        tick: fast.nominal,
+    };
+    let mut ticks = Ticks::new();
+    for &(id, c) in &clocks {
+        if c.nominal >= fast.nominal - fast.period / 2 && c.nominal < fast.nominal + fast.period / 2
+        {
+            if c.at < target.at {
+                target = Selection {
+                    at: c.at,
+                    output: id,
+                    tick: c.nominal,
+                };
+            }
+            ticks.push((id, c.nominal));
+        }
+    }
+    (target, ticks)
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Timer {
     target: Selection,
@@ -415,6 +457,46 @@ mod tests {
     use super::*;
     use Duration as D;
 
+    #[test]
+    fn shared_surface_uses_one_tick_and_ignores_lower_priority_views() {
+        let start = Instant::now();
+        let at = |us| start + Duration::from_micros(us);
+        let output = |nominal, q, period, priority| Opportunity {
+            nominal: at(nominal),
+            at: at(q),
+            period: Duration::from_micros(period),
+            priority,
+            grid: None,
+        };
+        let fast = output(18180, 16180, 6060, 0);
+        let mut slow = output(16667, 14667, 16667, 1);
+        let clocks = |a, b| smallvec::smallvec![(0, a), (1, b)];
+        let (q, ticks) = shared(clocks(fast, slow), start, &Ticks::new());
+        assert_eq!(
+            q,
+            Selection {
+                at: at(14667),
+                output: 1,
+                tick: at(16667)
+            }
+        );
+        assert_eq!(ticks.as_slice(), &[(1, at(16667))]);
+        slow.priority = 0;
+        let (q, ticks) = shared(clocks(fast, slow), start, &Ticks::new());
+        assert_eq!(
+            q,
+            Selection {
+                at: at(14667),
+                output: 1,
+                tick: at(16667)
+            }
+        );
+        assert_eq!(ticks.len(), 2);
+        // A plan moved later after a grant. Neither output can send it twice.
+        slow.at = at(15000);
+        let (next, _) = shared(clocks(fast, slow), q.at, &ticks);
+        assert_eq!(next.at, at(22240));
+    }
     #[test]
     fn callback_ranks_share_finish_times_and_never_shift_output_reservations() {
         use axial_config::ClientScheduling::*;

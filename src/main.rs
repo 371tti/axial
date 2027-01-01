@@ -258,7 +258,7 @@ fn start() -> Result<()> {
     let (mut config, label) = load(explicit)?;
     let use_saved_outputs = options.use_saved_outputs();
     let config::Candidate { mut wm, shaders } =
-        config::apply(config.clone(), &mut options).map_err(|e| format!("{label}: {e}"))?;
+        config::apply(&config, &mut options).map_err(|e| format!("{label}: {e}"))?;
     if args.check_config {
         check_keymap(&options.keyboard).map_err(|e| format!("{label}: {e}"))?;
         println!("Configuration OK ({label})");

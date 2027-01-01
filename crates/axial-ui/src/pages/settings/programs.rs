@@ -716,15 +716,14 @@ mod tests {
     #[test]
     fn a_rejected_rename_keeps_the_previous_shortcut() {
         let (_, owner) = create_root(|| {
-            let draft = Draft::new(
-                Preferences::default(),
-                |change| {
-                    assert!(change.is_none(), "rejected edits must not be saved");
-                    Ok(Preferences::default())
-                },
-                None,
-            );
+            let sample = signal(Rc::default());
+            let draft = Draft::new(live::Source::Sample(sample));
             let before = draft.snapshot();
+            let external = Rc::new(Preferences {
+                window_corner_radius: 2,
+                ..Preferences::default()
+            });
+            sample.set(external.clone());
             let old = before.shortcuts.commands.keys().next().expect("launcher");
             let item = Item::Command(Some(old.clone()));
             let result = draft.try_change(|p| {
@@ -739,6 +738,7 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(draft.get(), before);
             assert!(draft.save());
+            assert_eq!(sample.get(), external);
         });
         owner.dispose();
     }

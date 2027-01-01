@@ -103,13 +103,7 @@ fn preview(initial: &str) -> Div {
                 OutputConfig::new("HDMI-A-1".into()),
             ];
         }
-        let mock = signal(sample);
-        return pages::view(signal(page), None, Preferences::default(), move |change| {
-            if let Some((_, new)) = change {
-                mock.set(new);
-            }
-            Ok(mock.get())
-        });
+        return pages::preview(page, sample);
     }
 
     let example = signal(initial.to_owned());

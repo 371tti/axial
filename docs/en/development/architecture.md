@@ -44,6 +44,8 @@ The [event loop](../../../src/runtime.rs) uses `calloop` to wait for input, conn
 
 ## Physical presentation and capture
 
+[Desktop](../../../src/desktop.rs) assigns a physical output index or a virtual viewport ID as the capture source when it registers a viewport. In [screen capture](../../../crates/axial-wl/src/wayland/screencopy.rs), a pending frame can still receive damage after its session closes. The subscription ends when both the session and the frame have been destroyed.
+
 The [presentation path](../../../src/runtime/presentation.rs) below shows a physical output with a capture attached. One GPU submission can be in flight globally and one page flip per output. Output B can start rendering while A awaits its flip.
 
 ```text
@@ -57,6 +59,8 @@ GPU submission        fence          KMS commit          PageFlip
 If the session locks after the KMS commit but before the page flip, the runtime cancels presentation feedback and capture for that frame. It removes `Presentation` from `Flip` and keeps `Flip` pending. Unlocking immediately cannot restore the old result. Dropping the flip as well could allow a write to an image [KMS](outputs.md) is still scanning out.
 
 ## Previewing and applying settings
+
+Startup and reload share [configuration validation and conversion](../../../src/config.rs). Settings and global shortcut approvals use the same [save routine](../../../crates/axial-config/src/edit.rs). It rejects the write if settings have changed since loading or if the original file changes while the temporary file is being validated.
 
 [Reload](../../../src/runtime/live.rs) waits for all seats to release keys and buttons, input routes to become idle and GPU work to finish. This keeps a press and its release under the same bindings and avoids replacing live shaders. Only [applied fields](../reference/config.md) advance the baseline for the next reload.
 

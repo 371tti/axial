@@ -42,6 +42,7 @@ use crate::{
 };
 
 mod appearance;
+mod callbacks;
 mod clients;
 mod close;
 mod control;
@@ -557,8 +558,7 @@ pub(super) struct Runtime<W> {
     stats_csv: Option<Trace>,
     offscreens: HashMap<CaptureSource, Offscreen>,
     scheduling: Scheduling,
-    notified: HashMap<WlSurface, demand::Notified>,
-    captured: HashMap<WlSurface, bool>,
+    callbacks: callbacks::Callbacks,
     wake: Wake,
 }
 
@@ -609,8 +609,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             stats_csv: None,
             offscreens: HashMap::new(),
             scheduling: Scheduling::default(),
-            notified: Default::default(),
-            captured: Default::default(),
+            callbacks: Default::default(),
             wake: Wake::empty(),
         })
     }

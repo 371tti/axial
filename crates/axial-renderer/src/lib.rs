@@ -1080,7 +1080,7 @@ impl Renderer {
     /// Borrow opaque upright pixels directly. Rotate or convert alpha when requested.
     pub fn with_readback<T>(
         &mut self,
-        frame: Readback,
+        mut frame: Readback,
         consume: impl FnOnce(u64, &[([u32; 4], Cow<'_, [u8]>)]) -> T,
     ) -> Result<T> {
         if !frame.buffer.belongs_to(&self.vulkan) {

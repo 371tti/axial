@@ -169,7 +169,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             self.renderer.validate_viewport(size)?;
             let target = self.offscreen_target(source, size)?;
             self.submit_image(&mut copy, target, &list, time, false, None)?;
-            self.grant_capture(&list.surfaces);
+            self.callbacks.grant_capture(&self.control, &list.surfaces);
             self.control.begin_frame(source, list.surfaces);
             Ok(())
         })();
@@ -225,11 +225,6 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let changed = !self.desktop.dirty.is_empty();
         self.damage_views(screens, now, &mut plans)?;
         let pointers = self.pointer_captures(now, changed);
-        let preview_interval = self
-            .desktop
-            .thumbnail_fps
-            .filter(|&fps| fps > 0)
-            .map(|fps| Duration::from_secs_f64(1. / f64::from(fps)));
         let started = Instant::now();
         let work = if self.stop || frames.gpu.is_some() {
             Next::Wait(None)
@@ -278,10 +273,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             }
         };
         // Confirm callbacks once, after a successful submission or an unchanged image.
-        let callback_wake = self.callbacks(
+        let callback_wake = self.dispatch_callbacks(
             &frames.screens,
             Instant::now(),
-            preview_interval,
             active,
             margin,
             &frames.schedule.jobs,
@@ -442,7 +436,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 }
                 if publishes_frame {
                     if offscreen {
-                        self.grant_capture(&list.surfaces);
+                        self.callbacks.grant_capture(&self.control, &list.surfaces);
                     }
                     self.control.begin_frame(source, list.surfaces);
                 }

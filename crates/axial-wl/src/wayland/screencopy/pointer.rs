@@ -16,7 +16,7 @@ pub(super) struct Stream {
     source: CaptureSource,
     pointer: PointerHandle<ProtocolState>,
     cursor: WeakResource<Cursor>,
-    progress: std::sync::Weak<Progress>,
+    capture: std::sync::Weak<Capture>,
     image: Option<CursorImage>,
 }
 
@@ -35,8 +35,7 @@ impl Stream {
 }
 
 pub(super) struct Metadata {
-    binding: SourceBinding,
-    progress: Arc<Progress>,
+    capture: Arc<Capture>,
     used: AtomicBool,
 }
 
@@ -45,14 +44,13 @@ impl ProtocolState {
         &mut self,
         init: &mut DataInit<'_, Self>,
         cursor: New<Cursor>,
-        source: SourceBinding,
+        source: Option<&SourceBinding>,
         pointer: WlPointer,
     ) {
-        let progress = Progress::new();
-        let capture = source
-            .filter(|(id, key)| self.current_source(*id, key))
-            .and_then(|(id, _)| Some((id, PointerHandle::from_resource(&pointer)?)));
-        let binding = capture.as_ref().map(|_| {
+        let parent = self.copies.resolve(source).and_then(|(binding, _)| {
+            Some((binding.source, PointerHandle::from_resource(&pointer)?))
+        });
+        let binding = parent.as_ref().map(|_| {
             self.copies.next_generation += 1;
             let id = CaptureSource::Cursor(self.copies.next_generation);
             let target = self
@@ -63,24 +61,24 @@ impl ProtocolState {
                     generation: self.copies.next_generation,
                     ..Default::default()
                 });
-            (id, Arc::downgrade(&target.viewers))
+            SourceBinding::new(id, &target.viewers)
         });
+        let capture = Capture::new(binding, false);
         let cursor = init.init(
             cursor,
             Metadata {
-                binding: binding.clone(),
-                progress: progress.clone(),
+                capture: capture.clone(),
                 used: AtomicBool::new(false),
             },
         );
-        if let (Some((id, _)), Some((source, pointer))) = (binding, capture) {
+        if let (Some(binding), Some((source, pointer))) = (&capture.binding, parent) {
             self.copies.cursors.insert(
-                id,
+                binding.source,
                 Stream {
                     source,
                     pointer,
                     cursor: cursor.downgrade(),
-                    progress: Arc::downgrade(&progress),
+                    capture: Arc::downgrade(&capture),
                     image: None,
                 },
             );
@@ -124,13 +122,7 @@ impl Dispatch<Cursor, Metadata> for ProtocolState {
                 cursor.post_error(cursor::Error::DuplicateSession, "duplicate cursor session");
                 return;
             }
-            state.new_capture(
-                init,
-                session,
-                data.binding.clone(),
-                false,
-                data.progress.clone(),
-            );
+            state.new_capture(init, session, data.capture.clone());
         }
     }
 }
@@ -149,7 +141,7 @@ impl WaylandControl {
         let refresh = std::mem::take(&mut copies.refresh_cursors) || changed;
         let mut streams = Vec::new();
         copies.cursors.retain(|&id, stream| {
-            if stream.progress.strong_count() == 0 {
+            if stream.capture.strong_count() == 0 {
                 copies.targets.remove(&id);
                 return false;
             }
@@ -157,7 +149,7 @@ impl WaylandControl {
                 || copies
                     .pending
                     .iter()
-                    .any(|r| r.viewport == id && r.ready_to_copy())
+                    .any(|r| r.binding.source == id && r.ready_to_copy())
             {
                 let seat = self
                     .inputs
@@ -184,8 +176,8 @@ impl WaylandControl {
             .expect("cursor update has no subscribed capture stream");
         let old = std::mem::replace(&mut stream.image, image);
         let cursor = stream.cursor.upgrade().ok();
-        let progress = stream
-            .progress
+        let capture = stream
+            .capture
             .upgrade()
             .expect("cursor stream lost both the cursor and the copy session during update");
         let Some(image) = image else {
@@ -194,7 +186,7 @@ impl WaylandControl {
             {
                 cursor.leave();
             }
-            progress.dirty.store(false, Relaxed);
+            capture.dirty.store(false, Relaxed);
             return;
         };
         let hotspot = old.is_none_or(|p| p.hotspot != image.hotspot);
@@ -207,7 +199,7 @@ impl WaylandControl {
             }
         }
         if changed || hotspot {
-            progress.dirty.store(true, Relaxed);
+            capture.dirty.store(true, Relaxed);
         }
         copies.resize(id, image.size);
     }

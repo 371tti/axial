@@ -1,4 +1,4 @@
-//! Standalone Axial pages. The executable owns config.yaml and applies edits.
+//! Standalone Axial pages and their config.yaml editor.
 use crate::theme::{foreground, paint};
 use anti_webui::prelude::*;
 use anti_webui_md3e::{
@@ -10,14 +10,18 @@ use anti_webui_md3e::{
     icons,
     typography::FONT_FAMILY,
 };
-use axial_config::{Config as Preferences, Ime, Theme};
+use axial_config::{Config as Preferences, Ime, Theme, edit};
 use axial_management::{Length, Palette};
 
 mod instance;
 mod live;
 mod settings;
 pub use settings::global::global_shortcuts;
-use std::{path::PathBuf, process::Command, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    rc::Rc,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -38,7 +42,6 @@ pub enum Page {
     Info,
 }
 
-type Edit = Option<(Preferences, Preferences)>;
 const BANNER: &[u8] = include_bytes!("../../../images/axial-banner.svg");
 const PROJECT: &str = "https://github.com/371tti/axial";
 
@@ -75,12 +78,19 @@ pub fn register_fonts() -> Result<(), NotAFont> {
     Ok(())
 }
 
-pub fn run(
-    page: Page,
-    path: PathBuf,
-    defaults: Preferences,
-    edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn save_file(path: &Path, original: &Preferences, next: &Preferences) -> Result<(), String> {
+    edit::save(path, original, next, |file| {
+        crate::query_axial([
+            "--check-config".as_ref(),
+            "--config".as_ref(),
+            file.as_os_str(),
+        ])?;
+        Ok(())
+    })
+    .map_err(|e| e.to_string())
+}
+
+pub fn run(page: Page, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     let Some(instance) = instance::open(page, &path)? else {
         return Ok(());
     };
@@ -97,7 +107,7 @@ pub fn run(
         .run(move || {
             let page = signal(page);
             instance.listen(page);
-            view(page, Some(path), defaults, edit)
+            view(page, live::Source::File(signal(path)))
         })
 }
 
@@ -403,19 +413,18 @@ fn sidebar(
     }))
 }
 
-pub fn view(
-    page: Signal<Page>,
-    path: Option<PathBuf>,
-    defaults: Preferences,
-    edit: impl Fn(Edit) -> Result<Preferences, String> + 'static,
-) -> Div {
-    let edits = live::Draft::new(defaults, edit, path.as_deref());
+pub fn preview(page: Page, sample: Preferences) -> Div {
+    view(signal(page), live::Source::Sample(signal(Rc::new(sample))))
+}
+
+fn view(page: Signal<Page>, source: live::Source) -> Div {
+    let edits = live::Draft::new(source);
     let palette = edits.palette;
     crate::theme::follow(move || palette.get().unwrap_or_default());
     let compact = signal(false);
     let menu = signal(false);
     let open_error = shared_signal(String::new());
-    let navigation = sidebar(page, menu, path, open_error.clone());
+    let navigation = sidebar(page, menu, source.path(), open_error.clone());
     let ready = memo(move || edits.loaded());
     let panel = move |(section, ready): (Page, bool)| {
         let title = section.details().0;

@@ -89,11 +89,36 @@ struct CaptureTarget {
 }
 
 impl Copies {
-    fn constraints(&self, session: &Session, source: CaptureSource) {
-        let [w, h] = self.targets[&source].size;
+    fn target(&self, binding: &SourceBinding) -> Option<&CaptureTarget> {
+        self.targets
+            .get(&binding.source)
+            .filter(|target| binding.matches(&target.viewers))
+    }
+
+    fn resolve<'a>(
+        &self,
+        binding: Option<&'a SourceBinding>,
+    ) -> Option<(&'a SourceBinding, [u32; 2])> {
+        let binding = binding?;
+        Some((binding, self.target(binding)?.size))
+    }
+
+    fn unsubscribe(&mut self, capture: &Arc<Capture>) {
+        if let Some(binding) = &capture.binding
+            && let Some(sessions) = self.sessions.get_mut(&binding.source)
+        {
+            sessions.retain(|s| !Arc::ptr_eq(session_capture(s), capture));
+            if sessions.is_empty() {
+                self.sessions.remove(&binding.source);
+            }
+        }
+    }
+
+    fn constraints(&self, session: &Session, source: CaptureSource, [w, h]: [u32; 2]) {
+        // Paused until the pointer first intersects the source.
         if w == 0 {
             return;
-        } // Paused until the pointer first intersects the source.
+        }
         session.buffer_size(w, h);
         session.shm_format(source.shm_format());
         if !source.is_cursor() && !self.modifiers.is_empty() {
@@ -117,22 +142,27 @@ impl Copies {
         }
         target.size = size;
         if let Some(sessions) = self.sessions.get(&source) {
-            for session in sessions {
-                self.constraints(session, source);
+            for session in sessions.iter().filter(|s| s.is_alive()) {
+                self.constraints(session, source, size);
             }
         }
-        for req in self.pending.extract_if(.., |r| r.viewport == source) {
+        self.fail_pending(source, frame::FailureReason::BufferConstraints);
+    }
+
+    fn fail_pending(&mut self, source: CaptureSource, reason: frame::FailureReason) {
+        for req in self.pending.extract_if(.., |r| r.binding.source == source) {
             if req.frame.is_alive() {
-                req.frame.failed(frame::FailureReason::BufferConstraints);
+                req.frame.failed(reason);
             }
         }
     }
 
     fn enqueue(&mut self, request: CopyRequest) {
-        if request.destination.is_none() {
-            let size = request.region().size;
-            let valid = with_buffer_contents(&request.buffer, |_, _, data| {
-                data.format == request.viewport.shm_format()
+        let source = request.binding.source;
+        if let Destination::Shm(buffer) = &request.destination {
+            let size = request.region.size;
+            let valid = with_buffer_contents(buffer, |_, _, data| {
+                data.format == source.shm_format()
                     && data.width == size.w
                     && data.height == size.h
                     && (matches!(*request.frame, CopyFrame::Ext(..)) || data.stride == size.w * 4)
@@ -142,7 +172,7 @@ impl Copies {
                     CopyFrame::Ext(frame, _) => {
                         frame.failed(frame::FailureReason::BufferConstraints)
                     }
-                    CopyFrame::Wlr(frame, _) => wlr::invalid_buffer(frame),
+                    CopyFrame::Wlr(frame) => wlr::invalid_buffer(frame),
                 }
                 return;
             }
@@ -153,7 +183,7 @@ impl Copies {
             return;
         }
         if self.trace {
-            eprintln!("axial: screencopy request viewport={:?}", request.viewport);
+            eprintln!("axial: screencopy request viewport={source:?}");
         }
         self.pending.push(request);
     }
@@ -167,7 +197,26 @@ pub enum CaptureSource {
     Cursor(u64),
 }
 
-type SourceBinding = Option<(CaptureSource, std::sync::Weak<()>)>;
+// An output can be republished under the same ID. Only the original
+// publication's viewers may use its binding, including at completion.
+#[derive(Clone)]
+struct SourceBinding {
+    source: CaptureSource,
+    viewers: std::sync::Weak<()>,
+}
+
+impl SourceBinding {
+    fn new(source: CaptureSource, viewers: &Arc<()>) -> Self {
+        Self {
+            source,
+            viewers: Arc::downgrade(viewers),
+        }
+    }
+
+    fn matches(&self, viewers: &Arc<()>) -> bool {
+        self.viewers.as_ptr() == Arc::as_ptr(viewers)
+    }
+}
 
 impl ProtocolState {
     pub(super) fn stop_source(&mut self, source: CaptureSource) {
@@ -183,11 +232,8 @@ impl ProtocolState {
                 session.stopped();
             }
         }
-        for req in self.copies.pending.extract_if(.., |r| r.viewport == source) {
-            if req.frame.is_alive() {
-                req.frame.failed(frame::FailureReason::Stopped);
-            }
-        }
+        self.copies
+            .fail_pending(source, frame::FailureReason::Stopped);
         for frame in target.readbacks.iter().filter_map(Weak::upgrade) {
             if frame.is_alive() {
                 frame.failed(frame::FailureReason::Stopped);
@@ -211,7 +257,7 @@ impl ProtocolState {
         let size = super::layout::logical_size(output);
         let viewers = Arc::new(());
         let view = Viewport {
-            binding: Some((source, Arc::downgrade(&viewers))),
+            binding: Some(SourceBinding::new(source, &viewers)),
             output: output.clone(),
         };
         let global = self
@@ -230,22 +276,10 @@ impl ProtocolState {
         );
     }
 
-    fn bind_source(&self, id: CaptureSource) -> SourceBinding {
-        let target = self.copies.targets.get(&id)?;
-        Some((id, Arc::downgrade(&target.viewers)))
-    }
-
-    fn output_source(&self, output: &WlOutput) -> SourceBinding {
-        let (source, generation) = output.data::<Viewport>()?.binding.as_ref()?;
-        self.current_source(*source, generation)
-            .then(|| (*source, generation.clone()))
-    }
-
-    fn current_source(&self, id: CaptureSource, key: &std::sync::Weak<()>) -> bool {
-        self.copies
-            .targets
-            .get(&id)
-            .is_some_and(|o| key.as_ptr() == Arc::as_ptr(&o.viewers))
+    fn output_source(&self, output: &WlOutput) -> Option<(SourceBinding, [u32; 2])> {
+        let view = output.data::<Viewport>()?;
+        let (binding, size) = self.copies.resolve(view.binding.as_ref())?;
+        Some((binding.clone(), size))
     }
 }
 
@@ -275,26 +309,46 @@ impl CaptureSource {
     }
 }
 
-// Advance the session baseline only when the client actually receives ready.
-struct Progress {
+// A session and its one live frame share one damage subscription. Either
+// object may be destroyed first, including before the frame requests a copy.
+struct Capture {
+    binding: Option<SourceBinding>,
+    cursor: bool,
+    session_closed: AtomicBool,
+    frame_alive: AtomicBool,
     dirty: AtomicBool,
     previous: Mutex<Option<Revision>>,
 }
 
-impl Progress {
-    fn new() -> Arc<Self> {
+impl Capture {
+    fn new(binding: Option<SourceBinding>, cursor: bool) -> Arc<Self> {
         Arc::new(Self {
+            binding,
+            cursor,
+            session_closed: AtomicBool::new(false),
+            frame_alive: AtomicBool::new(false),
             dirty: AtomicBool::new(true),
             previous: Mutex::default(),
         })
     }
 }
 
+fn session_capture(session: &Session) -> &Arc<Capture> {
+    session
+        .data::<Arc<Capture>>()
+        .expect("registered image-copy session lacks capture metadata")
+}
+
 struct FrameData {
-    viewport: SourceBinding,
-    cursor: bool,
-    progress: Arc<Progress>,
-    attachment: Mutex<Attachment>,
+    capture: Arc<Capture>,
+    // Capture consumes the attachment even if validation fails.
+    attachment: Mutex<Option<Attachment>>,
+}
+
+#[derive(Default)]
+struct Attachment {
+    damage: super::damage::Pending,
+    buffer: Option<WlBuffer>,
 }
 
 type Rectangles = SmallVec<[[u32; 4]; 1]>;
@@ -306,35 +360,35 @@ fn full_region([w, h]: [u32; 2]) -> Region {
 }
 
 enum CopyFrame {
-    Ext(Frame, Arc<Progress>),
-    Wlr(wlr::Frame, Region),
+    Ext(Frame, Arc<Capture>),
+    Wlr(wlr::Frame),
 }
 
 impl CopyFrame {
     fn is_alive(&self) -> bool {
         match self {
             Self::Ext(frame, _) => frame.is_alive(),
-            Self::Wlr(frame, _) => frame.is_alive(),
+            Self::Wlr(frame) => frame.is_alive(),
         }
     }
 
     fn dirty(&self) -> bool {
         match self {
-            Self::Ext(_, progress) => progress.dirty.load(Relaxed),
+            Self::Ext(_, capture) => capture.dirty.load(Relaxed),
             Self::Wlr(..) => true,
         }
     }
 
     fn set_dirty(&self, value: bool) {
-        if let Self::Ext(_, progress) = self {
-            progress.dirty.store(value, Relaxed);
+        if let Self::Ext(_, capture) = self {
+            capture.dirty.store(value, Relaxed);
         }
     }
 
     fn failed(&self, reason: frame::FailureReason) {
         match self {
             Self::Ext(frame, _) => frame.failed(reason),
-            Self::Wlr(frame, _) => frame.failed(),
+            Self::Wlr(frame) => frame.failed(),
         }
     }
 
@@ -343,8 +397,8 @@ impl CopyFrame {
         let lo = now.as_secs() as u32;
         let nsec = now.subsec_nanos();
         match self {
-            Self::Ext(frame, progress) => {
-                *progress
+            Self::Ext(frame, capture) => {
+                *capture
                     .previous
                     .lock()
                     .expect("capture history lock poisoned while publishing a completed frame") =
@@ -356,7 +410,7 @@ impl CopyFrame {
                 frame.presentation_time(hi, lo, nsec);
                 frame.ready();
             }
-            Self::Wlr(frame, _) => wlr::ready(frame, hi, lo, nsec),
+            Self::Wlr(frame) => wlr::ready(frame, hi, lo, nsec),
         }
     }
 }
@@ -368,38 +422,41 @@ struct Update {
     buffer: Rectangles,
 }
 
+enum Destination {
+    Shm(WlBuffer),
+    Dma(Arc<DmabufContent>),
+}
+
 struct CopyRequest {
-    update: Update,
+    binding: SourceBinding,
     cursor: bool,
-    viewport: CaptureSource,
     frame: Rc<CopyFrame>,
-    buffer: WlBuffer,
-    destination: Option<Arc<DmabufContent>>,
-    generation: std::sync::Weak<()>,
-    size: [u32; 2],
+    region: Region,
+    destination: Destination,
+    update: Update,
 }
 
 impl CopyRequest {
-    fn region(&self) -> Region {
-        match &*self.frame {
-            CopyFrame::Ext(..) => full_region(self.size),
-            CopyFrame::Wlr(_, region) => *region,
+    fn dma(&self) -> Option<&Arc<DmabufContent>> {
+        match &self.destination {
+            Destination::Shm(_) => None,
+            Destination::Dma(lease) => Some(lease),
         }
     }
 
     fn ready_to_copy(&self) -> bool {
         self.frame.is_alive()
             && (self.frame.dirty()
-                || (self.destination.is_none()
+                || (self.dma().is_none()
                     && matches!(
-                        self.viewport,
+                        self.binding.source,
                         CaptureSource::Physical(_) | CaptureSource::Virtual(_)
                     )
                     && !self.update.buffer.is_empty()))
     }
 
     fn eligible(&self, pass: CapturePass) -> bool {
-        pass.accepts(self.viewport, self.cursor, self.destination.is_some()) && self.ready_to_copy()
+        pass.accepts(self.binding.source, self.cursor, self.dma().is_some()) && self.ready_to_copy()
     }
 }
 
@@ -419,19 +476,6 @@ impl CapturePass {
             Self::Offscreen { can_read } => !display && (dma || can_read),
         }
     }
-}
-
-struct Capture {
-    progress: Arc<Progress>,
-    cursor: bool,
-    viewport: SourceBinding,
-    current: Mutex<Option<Frame>>,
-}
-#[derive(Default)]
-struct Attachment {
-    damage: super::damage::Pending,
-    buffer: Option<WlBuffer>,
-    captured: bool,
 }
 
 pub(super) fn identify(client: &Client, pid: u32) {
@@ -489,7 +533,9 @@ impl Dispatch<Windows, ()> for ProtocolState {
             let binding = ForeignToplevelHandle::from_resource(&toplevel_handle)
                 .filter(|h| !h.is_closed())
                 .and_then(|h| {
-                    state.bind_source(CaptureSource::Window(*h.user_data().get::<u64>()?))
+                    let id = CaptureSource::Window(*h.user_data().get::<u64>()?);
+                    let target = state.copies.targets.get(&id)?;
+                    Some(SourceBinding::new(id, &target.viewers))
                 });
             init.init(source, binding);
         }
@@ -507,11 +553,14 @@ impl Dispatch<Outputs, ()> for ProtocolState {
         init: &mut DataInit<'_, Self>,
     ) {
         if let output_manager::Request::CreateSource { source, output } = req {
-            init.init(source, state.output_source(&output));
+            init.init(
+                source,
+                state.output_source(&output).map(|(binding, _)| binding),
+            );
         }
     }
 }
-smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Source: SourceBinding] => super::Ignore);
+smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Source: Option<SourceBinding>] => super::Ignore);
 impl Dispatch<Manager, ()> for ProtocolState {
     fn request(
         state: &mut Self,
@@ -532,13 +581,9 @@ impl Dispatch<Manager, ()> for ProtocolState {
                     manager.post_error(manager::Error::InvalidOption, "invalid capture options");
                     return;
                 };
-                state.new_capture(
-                    init,
-                    session,
-                    binding(&source),
-                    options.contains(manager::Options::PaintCursors),
-                    Progress::new(),
-                );
+                let cursor = options.contains(manager::Options::PaintCursors);
+                let capture = Capture::new(binding(&source).cloned(), cursor);
+                state.new_capture(init, session, capture);
             }
             manager::Request::CreatePointerCursorSession {
                 session,
@@ -552,11 +597,11 @@ impl Dispatch<Manager, ()> for ProtocolState {
     }
 }
 
-fn binding(source: &Source) -> SourceBinding {
+fn binding(source: &Source) -> Option<&SourceBinding> {
     source
-        .data::<SourceBinding>()
+        .data::<Option<SourceBinding>>()
         .expect("image capture source has no binding metadata")
-        .clone()
+        .as_ref()
 }
 
 impl ProtocolState {
@@ -564,42 +609,32 @@ impl ProtocolState {
         &mut self,
         init: &mut DataInit<'_, Self>,
         session: New<Session>,
-        viewport: SourceBinding,
-        cursor: bool,
-        progress: Arc<Progress>,
+        capture: Arc<Capture>,
     ) {
-        let session = init.init(
-            session,
-            Capture {
-                cursor,
-                viewport: viewport.clone(),
-                current: Mutex::default(),
-                progress,
-            },
-        );
-        let Some((id, _)) = viewport.filter(|(v, g)| self.current_source(*v, g)) else {
+        let source = self
+            .copies
+            .resolve(capture.binding.as_ref())
+            .map(|(b, size)| (b.source, size));
+        let session = init.init(session, capture);
+        let Some((id, size)) = source else {
             session.stopped();
             return;
         };
-        self.copies.constraints(&session, id);
+        self.copies.constraints(&session, id, size);
         self.copies.sessions.entry(id).or_default().push(session);
     }
 }
 
-impl Dispatch<Session, Capture> for ProtocolState {
+impl Dispatch<Session, Arc<Capture>> for ProtocolState {
     fn destroyed(
         state: &mut Self,
         _: smithay::reexports::wayland_server::backend::ClientId,
-        session: &Session,
-        data: &Capture,
+        _: &Session,
+        capture: &Arc<Capture>,
     ) {
-        if let Some((id, _)) = &data.viewport
-            && let Some(sessions) = state.copies.sessions.get_mut(id)
-        {
-            sessions.retain(|s| s != session);
-            if sessions.is_empty() {
-                state.copies.sessions.remove(id);
-            }
+        capture.session_closed.store(true, Relaxed);
+        if !capture.frame_alive.load(Relaxed) {
+            state.copies.unsubscribe(capture);
         }
     }
 
@@ -608,38 +643,37 @@ impl Dispatch<Session, Capture> for ProtocolState {
         _: &Client,
         session: &Session,
         req: session::Request,
-        data: &Capture,
+        capture: &Arc<Capture>,
         _: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
         if let session::Request::CreateFrame { frame } = req {
-            let mut current = data
-                .current
-                .lock()
-                .expect("capture session lock poisoned while reserving a frame");
-            if current.as_ref().is_some_and(Resource::is_alive) {
+            if capture.frame_alive.swap(true, Relaxed) {
                 session.post_error(session::Error::DuplicateFrame, "previous frame still alive");
                 return;
             }
-            *current = Some(init.init(
+            init.init(
                 frame,
                 FrameData {
-                    viewport: data.viewport.clone(),
-                    cursor: data.cursor,
-                    progress: data.progress.clone(),
-                    attachment: Mutex::default(),
+                    capture: capture.clone(),
+                    attachment: Mutex::new(Some(Attachment::default())),
                 },
-            ));
+            );
         }
     }
 }
+
 impl Dispatch<Frame, FrameData> for ProtocolState {
     fn destroyed(
         state: &mut Self,
         _: smithay::reexports::wayland_server::backend::ClientId,
         frame: &Frame,
-        _: &FrameData,
+        data: &FrameData,
     ) {
+        data.capture.frame_alive.store(false, Relaxed);
+        if data.capture.session_closed.load(Relaxed) {
+            state.copies.unsubscribe(&data.capture);
+        }
         state
             .copies
             .pending
@@ -652,24 +686,22 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
         frame: &Frame,
         req: frame::Request,
         FrameData {
-            viewport,
-            cursor,
-            progress,
+            capture,
             attachment,
         }: &FrameData,
         _: &DisplayHandle,
         _: &mut DataInit<'_, Self>,
     ) {
-        let mut data = attachment
+        let mut pending = attachment
             .lock()
             .expect("capture frame attachment lock poisoned during a frame request");
         if matches!(req, frame::Request::Destroy) {
             return;
         }
-        if data.captured {
+        let Some(data) = pending.as_mut() else {
             frame.post_error(frame::Error::AlreadyCaptured, "capture already requested");
             return;
-        }
+        };
         match req {
             frame::Request::AttachBuffer { buffer } => data.buffer = Some(buffer),
             frame::Request::DamageBuffer {
@@ -677,63 +709,61 @@ impl Dispatch<Frame, FrameData> for ProtocolState {
                 y,
                 width,
                 height,
-            } if x < 0 || y < 0 || width <= 0 || height <= 0 => {
-                frame.post_error(frame::Error::InvalidBufferDamage, "invalid damage")
-            }
-            frame::Request::DamageBuffer {
-                x,
-                y,
-                width,
-                height,
             } => {
+                if x < 0 || y < 0 || width <= 0 || height <= 0 {
+                    frame.post_error(frame::Error::InvalidBufferDamage, "invalid damage");
+                    return;
+                }
                 data.damage.add(x, y, width, height);
             }
             frame::Request::Capture => {
-                data.captured = true;
-                let Some(buffer) = data.buffer.take() else {
-                    frame.post_error(frame::Error::NoBuffer, "missing buffer");
-                    return;
-                };
-                let Some((viewport, generation)) = viewport
-                    .as_ref()
-                    .filter(|(v, g)| state.current_source(*v, g))
-                else {
-                    frame.failed(frame::FailureReason::Stopped);
-                    return;
-                };
-                let size = state.copies.targets[viewport].size;
-                let destination = if let Ok(dma) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
-                    let format = dma.format();
-                    let [w, h] = size;
-                    if viewport.is_cursor()
-                        || format.code != Fourcc::Xrgb8888
-                        || !state.copies.modifiers.contains(&format.modifier.into())
-                        || dma.size().w != w as i32
-                        || dma.size().h != h as i32
-                    {
-                        frame.failed(frame::FailureReason::BufferConstraints);
-                        return;
-                    }
-                    Some(state.dmabuf_leases.attach(buffer.clone(), dma.clone()))
-                } else {
-                    None
-                };
-                state.copies.enqueue(CopyRequest {
-                    update: Update {
-                        buffer: std::mem::take(&mut data.damage).clipped(size).collect(),
-                        ..Default::default()
-                    },
-                    viewport: *viewport,
-                    cursor: *cursor,
-                    frame: Rc::new(CopyFrame::Ext(frame.clone(), progress.clone())),
-                    buffer,
-                    destination,
-                    generation: generation.clone(),
-                    size,
-                });
+                let attachment = std::mem::take(data);
+                *pending = None;
+                drop(pending);
+                state.queue_frame(frame, capture, attachment);
             }
             _ => {}
         }
+    }
+}
+
+impl ProtocolState {
+    fn queue_frame(&mut self, frame: &Frame, capture: &Arc<Capture>, attachment: Attachment) {
+        let Some(buffer) = attachment.buffer else {
+            frame.post_error(frame::Error::NoBuffer, "missing buffer");
+            return;
+        };
+        let Some((binding, size)) = self.copies.resolve(capture.binding.as_ref()) else {
+            frame.failed(frame::FailureReason::Stopped);
+            return;
+        };
+        let region = full_region(size);
+        let destination = if let Ok(dma) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
+            let format = dma.format();
+            if binding.source.is_cursor()
+                || format.code != Fourcc::Xrgb8888
+                || !self.copies.modifiers.contains(&format.modifier.into())
+                || dma.size() != region.size
+            {
+                frame.failed(frame::FailureReason::BufferConstraints);
+                return;
+            }
+            let dma = dma.clone();
+            Destination::Dma(self.dmabuf_leases.attach(buffer, dma))
+        } else {
+            Destination::Shm(buffer)
+        };
+        self.copies.enqueue(CopyRequest {
+            binding: binding.clone(),
+            cursor: capture.cursor,
+            frame: Rc::new(CopyFrame::Ext(frame.clone(), capture.clone())),
+            region,
+            destination,
+            update: Update {
+                buffer: attachment.damage.clipped(size).collect(),
+                ..Default::default()
+            },
+        });
     }
 }
 
@@ -787,11 +817,11 @@ impl WaylandControl {
             .iter()
             .find(|r| {
                 matches!(
-                    r.viewport,
+                    r.binding.source,
                     CaptureSource::Window(_) | CaptureSource::Cursor(_)
                 ) && r.eligible(CapturePass::Offscreen { can_read })
             })
-            .map(|r| r.viewport)
+            .map(|r| r.binding.source)
     }
 
     /// A new publication (including unlock or reconnect) invalidates prior input.
@@ -857,17 +887,13 @@ impl WaylandControl {
             .get(&source)
             .into_iter()
             .flatten()
-            .map(|session| {
-                session
-                    .data::<Capture>()
-                    .expect("registered image-copy session lacks capture metadata")
-            })
+            .map(|session| session_capture(session).as_ref())
     }
 
     pub fn damage_captures(&self, source: CaptureSource, cursor_only: bool) {
         for session in self.sessions(source) {
             if !cursor_only || session.cursor {
-                session.progress.dirty.store(true, Relaxed);
+                session.dirty.store(true, Relaxed);
             }
         }
     }
@@ -890,10 +916,10 @@ impl WaylandControl {
             .copies
             .pending
             .iter()
-            .find(|r| r.viewport == source && r.frame.is_alive())?;
+            .find(|r| r.binding.source == source && r.frame.is_alive())?;
         Some(match request.frame.as_ref() {
             CopyFrame::Ext(frame, _) => frame.id(),
-            CopyFrame::Wlr(frame, _) => frame.id(),
+            CopyFrame::Wlr(frame) => frame.id(),
         })
     }
 
@@ -904,7 +930,7 @@ impl WaylandControl {
                 .copies
                 .pending
                 .iter()
-                .any(|r| r.viewport == source && r.eligible(pass))
+                .any(|r| r.binding.source == source && r.eligible(pass))
     }
 
     // Serve the oldest eligible request. DMA-BUF takes one destination, SHM
@@ -915,7 +941,7 @@ impl WaylandControl {
         if let Some(index) = copies
             .pending
             .iter()
-            .position(|r| r.viewport == source && r.eligible(pass))
+            .position(|r| r.binding.source == source && r.eligible(pass))
         {
             let first = copies.pending.remove(index);
             if let Some(stream) = copies.cursors.get(&source) {
@@ -925,15 +951,15 @@ impl WaylandControl {
                 .targets
                 .get_mut(&source)
                 .expect("queued copy lost its capture target before submission");
-            let dma = first.destination.is_some();
-            let cursor = first.cursor;
-            requests.push(first);
-            if dma {
-                target.dma = Rc::downgrade(&requests[0].frame);
+            if first.dma().is_some() {
+                target.dma = Rc::downgrade(&first.frame);
+                requests.push(first);
             } else {
+                let cursor = first.cursor;
+                requests.push(first);
                 requests.extend(copies.pending.extract_if(index.., |r| {
-                    r.viewport == source
-                        && r.destination.is_none()
+                    r.binding.source == source
+                        && r.dma().is_none()
                         && r.cursor == cursor
                         && r.ready_to_copy()
                 }));
@@ -966,7 +992,7 @@ impl CopyBatch {
     }
 
     pub fn gpu_destination(&self) -> Option<&Arc<DmabufContent>> {
-        self.requests.first()?.destination.as_ref()
+        self.requests.first()?.dma()
     }
 
     pub fn screenshot_only(&self) -> bool {
@@ -980,28 +1006,72 @@ impl CopyBatch {
     pub fn copy_regions(&mut self, changes: &Changes<'_>) -> Rectangles {
         let mut areas = Rectangles::new();
         for job in &mut self.requests {
-            let CopyFrame::Ext(_, progress) = &*job.frame else {
-                let r = job.region();
+            if let CopyFrame::Ext(_, capture) = &*job.frame {
+                // Only ready() installs the replacement. An interrupted copy
+                // leaves no usable baseline for the next destination.
+                let previous = capture
+                    .previous
+                    .lock()
+                    .expect("capture history lock poisoned while computing copy damage")
+                    .take();
+                job.update.next = Some(changes.revision());
+                job.update.source = changes.damage(previous).into_rects();
+            }
+            if job.update.source.is_empty() && job.update.buffer.is_empty() {
+                let r = job.region;
                 let end = r.loc + r.size;
                 areas.push([r.loc.x as u32, r.loc.y as u32, end.x as u32, end.y as u32]);
-                continue;
-            };
-            // Only ready() installs the replacement. An interrupted copy
-            // leaves no usable baseline for the next destination.
-            let previous = progress
-                .previous
-                .lock()
-                .expect("capture history lock poisoned while computing copy damage")
-                .take();
-            job.update.next = Some(changes.revision());
-            job.update.source = changes.damage(previous).into_rects();
-            if job.update.source.is_empty() && job.update.buffer.is_empty() {
-                areas.push([0, 0, job.size[0], job.size[1]]);
+            } else {
+                areas.extend_from_slice(&job.update.source);
+                areas.append(&mut job.update.buffer);
             }
-            areas.extend_from_slice(&job.update.source);
-            areas.append(&mut job.update.buffer);
         }
         areas
+    }
+}
+
+impl Destination {
+    fn complete(&self, destination: Region, pixels: Option<Pixels<'_>>) -> bool {
+        let buffer = match self {
+            Self::Dma(lease) => return lease.buffer.is_alive(),
+            Self::Shm(buffer) => buffer,
+        };
+        if !buffer.is_alive() {
+            return false;
+        }
+        let parts = pixels.expect("SHM completion requires a readback");
+        with_buffer_contents_mut(buffer, |dst, _, data| {
+            // Shared readbacks can cover several independent cropped requests.
+            for &([sx, sy, r, b], ref src) in parts {
+                let (w, h) = (r - sx, b - sy);
+                let source =
+                    Region::new((sx as i32, sy as i32).into(), (w as i32, h as i32).into());
+                let Some(region) = source.intersection(destination) else {
+                    continue;
+                };
+                let pitch = w as usize * 4;
+                let row = region.size.w as usize * 4;
+                let x = (region.loc.x as usize - sx as usize) * 4;
+                let y = region.loc.y as usize - sy as usize;
+                let offset = region.loc - destination.loc;
+                let lines = src.chunks_exact(pitch).skip(y).take(region.size.h as usize);
+                for (y, line) in lines.enumerate() {
+                    let offset = data.offset as usize
+                        + (offset.y as usize + y) * data.stride as usize
+                        + offset.x as usize * 4;
+                    // SAFETY: Smithay validates the pool extent at creation. Enqueue
+                    // matched immutable SHM dimensions to the clipped source region.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(
+                            line[x..x + row].as_ptr(),
+                            dst.add(offset),
+                            row,
+                        );
+                    }
+                }
+            }
+        })
+        .is_ok()
     }
 }
 
@@ -1017,68 +1087,28 @@ impl WaylandControl {
                 req.frame.set_dirty(true);
                 continue;
             }
-            if !self.state.current_source(req.viewport, &req.generation) {
+            if self.state.copies.target(&req.binding).is_none() {
                 // stop_source already failed SHM recipients.
-                if req.destination.is_some() {
+                if req.dma().is_some() {
                     req.frame.failed(frame::FailureReason::Stopped);
                 }
                 continue;
             }
-            let Some(now) = timestamp.filter(|_| req.buffer.is_alive()) else {
-                req.frame.failed(frame::FailureReason::Unknown);
-                req.frame.set_dirty(true);
-                continue;
-            };
-            if req.destination.is_some() {
-                req.frame.ready(req.update, now);
-                continue;
-            }
-            let parts = pixels.expect("SHM completion requires a readback");
-            let destination = req.region();
-            let copied = with_buffer_contents_mut(&req.buffer, |dst, _, data| {
-                // Shared readbacks can cover several independent cropped requests.
-                for &([sx, sy, r, b], ref src) in parts {
-                    let (w, h) = (r - sx, b - sy);
-                    let source =
-                        Region::new((sx as i32, sy as i32).into(), (w as i32, h as i32).into());
-                    let Some(region) = source.intersection(destination) else {
-                        continue;
-                    };
-                    let pitch = w as usize * 4;
-                    let row = region.size.w as usize * 4;
-                    let x = (region.loc.x as usize - sx as usize) * 4;
-                    let y = region.loc.y as usize - sy as usize;
-                    let offset = region.loc - destination.loc;
-                    let lines = src.chunks_exact(pitch).skip(y).take(region.size.h as usize);
-                    for (y, line) in lines.enumerate() {
-                        let offset = data.offset as usize
-                            + (offset.y as usize + y) * data.stride as usize
-                            + offset.x as usize * 4;
-                        // SAFETY: Smithay validates the pool extent at creation. Enqueue
-                        // matched immutable SHM dimensions to the clipped source region.
-                        unsafe {
-                            std::ptr::copy_nonoverlapping(
-                                line[x..x + row].as_ptr(),
-                                dst.add(offset),
-                                row,
-                            );
-                        }
-                    }
+            if let Some(now) = timestamp
+                && req.destination.complete(req.region, pixels)
+            {
+                if self.state.copies.trace && req.dma().is_none() {
+                    eprintln!(
+                        "axial: screencopy ready viewport={:?} timestamp_ns={}",
+                        req.binding.source,
+                        now.as_nanos()
+                    );
                 }
-            });
-            if copied.is_err() {
+                req.frame.ready(req.update, now);
+            } else {
                 req.frame.failed(frame::FailureReason::Unknown);
                 req.frame.set_dirty(true);
-                continue;
             }
-            if self.state.copies.trace {
-                eprintln!(
-                    "axial: screencopy ready viewport={:?} timestamp_ns={}",
-                    req.viewport,
-                    now.as_nanos()
-                );
-            }
-            req.frame.ready(req.update, now);
         }
     }
 }
@@ -1086,7 +1116,7 @@ impl WaylandControl {
 // Capture clients see only the permitted outputs, independent of the desktop layout.
 #[derive(Clone)]
 struct Viewport {
-    binding: SourceBinding,
+    binding: Option<SourceBinding>,
     output: smithay::output::Output,
 }
 
@@ -1112,13 +1142,13 @@ fn capture_position(client: &Client, output: &smithay::output::Output) -> (i32, 
 
 impl GlobalDispatch<WlOutput, Viewport> for ProtocolState {
     fn can_view(client: Client, view: &Viewport) -> bool {
-        let Some((source, generation)) = &view.binding else {
+        let Some(binding) = &view.binding else {
             return client.get_data::<super::XWaylandClientData>().is_some();
         };
         match access(&client) {
             Some(Access::Portal) => true,
-            Some(Access::Grim) => matches!(source, CaptureSource::Physical(_)),
-            Some(Access::View(lease)) => Arc::as_ptr(lease) == generation.as_ptr(),
+            Some(Access::Grim) => matches!(binding.source, CaptureSource::Physical(_)),
+            Some(Access::View(lease)) => binding.matches(lease),
             None => false,
         }
     }

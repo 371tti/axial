@@ -264,12 +264,13 @@ impl axial_wm::DesktopView for DesktopView<'_> {
     }
 
     fn other_viewports(&self) -> impl Iterator<Item = usize> + '_ {
-        self.desktop.views.keys().copied().filter(|&id| {
-            id != self.viewport
-                && self
-                    .desktop
-                    .output_for(id)
-                    .is_none_or(|i| self.desktop.outputs[i].connected)
+        self.desktop.views.iter().filter_map(|(&id, view)| {
+            (id != self.viewport
+                && view
+                    .source
+                    .physical()
+                    .is_none_or(|i| self.desktop.outputs[i].connected))
+            .then_some(id)
         })
     }
 
@@ -357,6 +358,7 @@ pub(super) struct Surface {
 }
 
 pub(super) struct Viewport {
+    source: CaptureSource,
     pub priority: Option<i32>,
     pub stats: crate::stats::Stats,
     pub reasons: Damage,
@@ -369,6 +371,10 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
+    pub fn source(&self) -> CaptureSource {
+        self.source
+    }
+
     pub fn exclusive_layer(&self, seat: usize) -> Option<WlSurface> {
         use smithay::wayland::shell::wlr_layer::KeyboardInteractivity;
         self.layer_placements
@@ -467,10 +473,7 @@ impl Desktop {
         let mut desktop = Self {
             next_view: 0,
             views: BTreeMap::new(),
-            outputs: vec![DisplayBinding {
-                viewport: 0,
-                connected: true,
-            }],
+            outputs: Vec::new(),
             thumbnail_fps: None,
             active: 0,
             windows: HashMap::new(),
@@ -495,17 +498,16 @@ impl Desktop {
             changed: Default::default(),
         };
         let primary = desktop.prepare_viewport(renderer, name, size, icon, style)?;
-        desktop.insert_viewport(primary);
+        desktop.insert_output(primary);
         Ok(desktop)
     }
 
     pub fn output_for(&self, viewport: usize) -> Option<usize> {
-        self.outputs.iter().position(|o| o.viewport == viewport)
+        self.views.get(&viewport)?.source.physical()
     }
 
     pub fn capture_source(&self, viewport: usize) -> CaptureSource {
-        self.output_for(viewport)
-            .map_or(CaptureSource::Virtual(viewport), CaptureSource::Physical)
+        self.views[&viewport].source
     }
 
     pub fn viewport_mut(&mut self, id: usize) -> &mut Viewport {
@@ -527,6 +529,7 @@ impl Desktop {
         style: (&str, axial_management::Palette),
     ) -> Result<Viewport> {
         Ok(Viewport {
+            source: CaptureSource::Virtual(self.next_view),
             priority: None,
             style: ViewStyle::new(renderer, self.next_view, &name, icon, style)?,
             icon,
@@ -537,6 +540,18 @@ impl Desktop {
             size,
             layer_placements: Vec::new(),
         })
+    }
+
+    // Output slots survive disconnect and reconnect. Virtual views can be
+    // created between hotplugs, so a viewport ID is not an output index.
+    pub fn insert_output(&mut self, mut view: Viewport) -> usize {
+        view.source = CaptureSource::Physical(self.outputs.len());
+        let viewport = self.insert_viewport(view);
+        self.outputs.push(DisplayBinding {
+            viewport,
+            connected: true,
+        });
+        viewport
     }
 
     pub fn insert_viewport(&mut self, view: Viewport) -> usize {
@@ -551,6 +566,13 @@ impl Desktop {
         self.views
             .iter()
             .find_map(|(&id, v)| (v.name == name).then_some(id))
+    }
+
+    // WMC and Control may still list independent views while the session is locked.
+    pub fn accessible_views(&self, locked: bool) -> impl Iterator<Item = (usize, &Viewport)> {
+        self.views.iter().filter_map(move |(&id, view)| {
+            (!locked || view.source.physical().is_none()).then_some((id, view))
+        })
     }
 
     pub fn view_for<'a>(&'a self, control: &'a WaylandControl, id: usize) -> DesktopView<'a> {
