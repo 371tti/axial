@@ -17,22 +17,76 @@ SDDM のセッションログには他のアプリの出力も混ざります。
 
 ## 発生時の記録を探す
 
-ヘッドレスで起動したクライアントが終了コード 1 を返したときの抜粋です。
+**最初に `[Session]` の `build=` と終了理由を確認します。** 冒頭の `Axial report` はレポートを作った版です。更新を挟むと、障害が起きた版と異なることがあります。
 
-```text
---- last-headless-session-error.log ---
-[Startup]
-Output 0: 1920x1080 165000 mHz transform=Normal
-[session-error] 2027-01-02T03:46:13.692Z thread=main
-Threads: 8
-Open file descriptors: 80
-event handler at src/runtime.rs:452:35: startup client exited with exit status: 1
-```
-
-- `[Session]` の `build=` は障害が起きたときの Axial の識別子です。冒頭の `Axial report` と `axial --version` には、現在の実行ファイルの識別子が出ます。
-- `[session-error]` にはセッションの失敗理由、`[panic]` には Rust の panic とバックトレースが残ります。正常終了後も前の記録が残るため、発生時刻と照合してください。末尾の `Z` は UTC です。
-- `[Environment]` は記録したセッションの OS、カーネル、CPU、メモリ、GPU などです。`[Startup]` には Vulkan ドライバーや画面モード、`[Session]` には直近のイベントが入ります。`[Current environment]` はレポート作成時の環境です。同じ内容は参照先だけを表示します。
+- `[session-error]` はセッションの失敗理由、`[panic]` は Rust の panic とバックトレースです。正常終了後も前の記録が残ります。末尾の `Z` は UTC です。
+- `[Environment]` はそのセッションの環境、`[Startup]` は使用した GPU や画面モード、`[Current environment]` はレポート作成時の環境です。`see` と `same as` は、同じ内容がある参照先を示します。
 
 保存先は `${XDG_STATE_HOME:-$HOME/.local/state}/axial/` です。物理画面では今回と前回、ヘッドレスでは直近のセッションを残し、それぞれ最新の panic とセッションエラーを別に保持します。
 
-[記録が残っていないとき](problems.md#突然終了した) · [既知の課題](../../../todo.md)
+## 出力例
+
+### 起動したアプリが異常終了した場合
+
+この PC で保存先を分け、`axial --headless 1920x1080 --hz 165 -- /usr/bin/false` を実行した後の `axial report` の全文です。`/usr/bin/false` は必ず終了コード 1 を返します。`startup client exited with exit status: 1` が終了理由です。この例では Axial の panic は発生していません。
+
+```log
+Axial report 0.3.0 build=961333b58522 generated=2027-01-02T05:16:50.913Z
+
+--- last-headless-session-error.log ---
+[Environment]
+OS: CachyOS
+Kernel: Linux 7.3.9-1-cachyos x86_64
+CPU: Intel(R) Core(TM) Ultra 9 285K
+Available logical CPUs: 24
+RAM: 65074204 kB
+XDG session type: wayland
+NVIDIA kernel module: 620.85.02
+DRM card1: PCI 8086:7D67 driver i915
+DRM card2: PCI 10DE:2783 driver nvidia
+[Startup]
+Xwayland=false RD=false MCP=true capture=true screencopy=false physical_seats=1 agents=0 shaders=2 stats=false stats_csv=false scheduling=Immediate margin_us=100
+Vulkan: NVIDIA GeForce RTX 4070 SUPER PCI 10de:2783 API 1.4.357 driver=NVIDIA 620.85.02 (0x9b154080) render=Some((226, 129))
+Output 0: 1920x1080 165000 mHz transform=Normal
+[Session] axial 0.3.0 build=961333b58522 pid=2194044 started=2027-01-02T05:16:50.692Z backend=headless debug_assertions=true
+[session-error] 2027-01-02T05:16:50.902Z thread=main
+Available RAM: 27715780 kB
+Free swap: 52908980 kB
+Load (1/5/15 min): 0.05 0.03 0.02
+Process RSS: 175236 kB (peak 175236 kB)
+Threads: 8
+Open file descriptors: 80
+event handler at src/runtime.rs:452:35: startup client exited with exit status: 1
+
+--- last-headless.log ---
+[Environment] see last-headless-session-error.log
+[Startup] see last-headless-session-error.log
+[Session] see last-headless-session-error.log
+
+[Current environment] same as last-headless-session-error.log
+```
+
+この例では GPU が 2 台あります。`[Environment]` の `DRM card1` と `DRM card2` は検出した機器で、描画に使ったのは `[Startup]` の `Vulkan` 行にある RTX 4070 SUPER です。`backend=headless` なので、`165000 mHz` は仮想出力の 165 Hz を示します。
+
+### 記録がない場合
+
+同じ PC で普段の保存先を使ったときの全文です。`No saved Axial diagnostics.` と出た場合は、現在の環境だけが分かります。**過去に異常終了したかどうかは判断できません。** [システムの記録を確認します](problems.md#終了したのにログがない)。
+
+```log
+Axial report 0.3.0 build=961333b58522 generated=2027-01-02T05:16:31.981Z
+No saved Axial diagnostics.
+
+[Current environment]
+OS: CachyOS
+Kernel: Linux 7.3.9-1-cachyos x86_64
+CPU: Intel(R) Core(TM) Ultra 9 285K
+Available logical CPUs: 24
+RAM: 65074204 kB
+XDG session type: wayland
+NVIDIA kernel module: 620.85.02
+DRM card1: PCI 8086:7D67 driver i915
+DRM card2: PCI 10DE:2783 driver nvidia
+
+```
+
+[症状から調べる](problems.md) · [既知の課題](../../../todo.md)

@@ -86,6 +86,12 @@
   object-position: center;
 }
 
+.vp-doc .language-log code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  width: 100%;
+}
+
 .vp-doc table {
   display: table;
   width: 100%;

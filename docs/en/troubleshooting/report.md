@@ -17,22 +17,76 @@ Avoid posting the entire SDDM session log. It can include output from other apps
 
 ## Find the incident
 
-In this excerpt, a client launched in a headless session exited with status 1.
+**Start with the `build=` value under `[Session]` and the reason for the exit.** The `Axial report` header identifies the executable that generated the report. After an upgrade, the affected session may have run an earlier build.
 
-```text
---- last-headless-session-error.log ---
-[Startup]
-Output 0: 1920x1080 165000 mHz transform=Normal
-[session-error] 2027-01-02T03:46:13.692Z thread=main
-Threads: 8
-Open file descriptors: 80
-event handler at src/runtime.rs:452:35: startup client exited with exit status: 1
-```
-
-- The `build=` value in `[Session]` identifies the Axial build that ran the session. The `Axial report` header and `axial --version` identify the current executable.
-- Look for the session failure under `[session-error]` or the Rust panic message and backtrace under `[panic]`. A successful session leaves previous errors intact. Match the incident time to the log. Times ending in `Z` are UTC.
-- `[Environment]` describes the recorded session’s OS, kernel, CPU, memory and GPUs. `[Startup]` includes the Vulkan driver and display modes. `[Session]` lists recent events. `[Current environment]` describes the system when you ran the command. Repeated sections refer to the first copy.
+- `[session-error]` gives the reason for a session failure. `[panic]` includes the Rust panic message and backtrace. A successful exit leaves earlier errors intact. Times ending in `Z` are UTC.
+- `[Environment]` describes the recorded session. `[Startup]` includes the GPU and display modes. `[Current environment]` describes the system when you ran the command. `see` and `same as` point to identical sections.
 
 Axial keeps the current and previous physical sessions and the latest headless session in `${XDG_STATE_HOME:-$HOME/.local/state}/axial/`. Each backend retains its latest panic and session error separately.
 
-[If the log is missing](problems.md#unexpected-exit) · [Known issues](../../../todo.md)
+## Example reports
+
+### The startup client failed
+
+Here is the complete output of `axial report` after running `axial --headless 1920x1080 --hz 165 -- /usr/bin/false` with a separate state directory on this PC. The command `/usr/bin/false` always returns status 1. The line `startup client exited with exit status: 1` explains the exit. Axial did not panic in this example.
+
+```log
+Axial report 0.3.0 build=961333b58522 generated=2027-01-02T05:16:50.913Z
+
+--- last-headless-session-error.log ---
+[Environment]
+OS: CachyOS
+Kernel: Linux 7.3.9-1-cachyos x86_64
+CPU: Intel(R) Core(TM) Ultra 9 285K
+Available logical CPUs: 24
+RAM: 65074204 kB
+XDG session type: wayland
+NVIDIA kernel module: 620.85.02
+DRM card1: PCI 8086:7D67 driver i915
+DRM card2: PCI 10DE:2783 driver nvidia
+[Startup]
+Xwayland=false RD=false MCP=true capture=true screencopy=false physical_seats=1 agents=0 shaders=2 stats=false stats_csv=false scheduling=Immediate margin_us=100
+Vulkan: NVIDIA GeForce RTX 4070 SUPER PCI 10de:2783 API 1.4.357 driver=NVIDIA 620.85.02 (0x9b154080) render=Some((226, 129))
+Output 0: 1920x1080 165000 mHz transform=Normal
+[Session] axial 0.3.0 build=961333b58522 pid=2194044 started=2027-01-02T05:16:50.692Z backend=headless debug_assertions=true
+[session-error] 2027-01-02T05:16:50.902Z thread=main
+Available RAM: 27715780 kB
+Free swap: 52908980 kB
+Load (1/5/15 min): 0.05 0.03 0.02
+Process RSS: 175236 kB (peak 175236 kB)
+Threads: 8
+Open file descriptors: 80
+event handler at src/runtime.rs:452:35: startup client exited with exit status: 1
+
+--- last-headless.log ---
+[Environment] see last-headless-session-error.log
+[Startup] see last-headless-session-error.log
+[Session] see last-headless-session-error.log
+
+[Current environment] same as last-headless-session-error.log
+```
+
+This machine has two GPUs. The `DRM card1` and `DRM card2` entries under `[Environment]` list detected devices. The `Vulkan` line under `[Startup]` identifies the RTX 4070 SUPER as the rendering GPU. With `backend=headless`, `165000 mHz` means a 165 Hz virtual output.
+
+### No saved diagnostics
+
+Here is the complete report from the same PC using the usual state directory. `No saved Axial diagnostics.` means only the current environment is available. **This cannot tell you whether Axial crashed.** [Check the system logs](problems.md#no-log-after-an-exit).
+
+```log
+Axial report 0.3.0 build=961333b58522 generated=2027-01-02T05:16:31.981Z
+No saved Axial diagnostics.
+
+[Current environment]
+OS: CachyOS
+Kernel: Linux 7.3.9-1-cachyos x86_64
+CPU: Intel(R) Core(TM) Ultra 9 285K
+Available logical CPUs: 24
+RAM: 65074204 kB
+XDG session type: wayland
+NVIDIA kernel module: 620.85.02
+DRM card1: PCI 8086:7D67 driver i915
+DRM card2: PCI 10DE:2783 driver nvidia
+
+```
+
+[Troubleshoot by symptom](problems.md) · [Known issues](../../../todo.md)
