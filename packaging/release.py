@@ -10,6 +10,8 @@ import tarfile
 import tomllib
 from pathlib import Path
 
+from cargo import build_id
+
 WORKSPACE = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]
 
 
@@ -67,6 +69,10 @@ def stage(version, out, *, local=False):
     header = recipe[:recipe.index("pkgname=")]
     metadata = recipe[recipe.index("pkgdesc="):recipe.index("provides=")]
     functions = recipe[recipe.index("prepare()"):]
+    # makepkg builds the extracted sources without Git metadata.
+    rev = build_id(Path.cwd()) if local else git("rev-parse", "--short=12", "HEAD")
+    if rev:
+        functions = f'export AXIAL_BUILD_ID="${{AXIAL_BUILD_ID:-{rev}}}"\n\n{functions}'
     sources = (archive, out / "axial-session", out / "axial.desktop")
     hashes = "\n            ".join(f"'{hashlib.sha256(p.read_bytes()).hexdigest()}'" for p in sources)
     (out / "PKGBUILD").write_text(

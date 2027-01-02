@@ -15,13 +15,31 @@ use std::{
     path::PathBuf,
     process,
     sync::{
-        Mutex, OnceLock,
+        LazyLock, Mutex, OnceLock,
         mpsc::{self, SyncSender},
     },
     thread,
 };
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+// Read the running image once, before any panic handler needs the identifier.
+pub(super) fn version() -> &'static str {
+    static VERSION: LazyLock<String> = LazyLock::new(|| {
+        let mut text = format!("{} build=", env!("CARGO_PKG_VERSION"));
+        if let Some(id) = option_env!("AXIAL_BUILD_ID") {
+            text.push_str(id);
+        } else if let Some(id) = buildid::build_id() {
+            text.push_str("elf-");
+            for byte in id {
+                let _ = write!(text, "{byte:02x}");
+            }
+        } else {
+            text.push_str("unavailable");
+        }
+        text
+    });
+    &VERSION
+}
+
 const ENVIRONMENT: &str = "[Environment]\n";
 static SESSION: OnceLock<Session> = OnceLock::new();
 
@@ -158,10 +176,12 @@ fn session() -> &'static Session {
 
 pub(super) fn install_panic_hook(headless: bool) {
     let backend = if headless { "headless" } else { "DRM" };
+    let version = version();
+    eprintln!("Axial {version} backend={backend}");
     let session = SESSION.get_or_init(|| Session {
         environment: format!("{ENVIRONMENT}{}", system::environment()),
         id: format!(
-            "[Session] axial {VERSION} pid={} started={:.3} backend={backend} debug_assertions={}",
+            "[Session] axial {version} pid={} started={:.3} backend={backend} debug_assertions={}",
             process::id(),
             Timestamp::now(),
             cfg!(debug_assertions)

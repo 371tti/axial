@@ -4,10 +4,26 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+
+
+def build_id(root):
+    if "AXIAL_BUILD_ID" in os.environ:
+        value = os.environ["AXIAL_BUILD_ID"]
+        if not re.fullmatch(r"[A-Za-z0-9._+-]+", value):
+            raise SystemExit("AXIAL_BUILD_ID must be a non-empty build identifier (letters, digits, . _ + -)")
+        return value
+    # Only inspect this checkout. A release archive may be nested in another repository.
+    if (root / ".git").exists():
+        return subprocess.check_output(
+            ["git", "describe", "--always", "--exclude=*", "--abbrev=12", "--dirty"],
+            cwd=root, text=True,
+        ).strip()
+    return None
 
 
 def patched(metadata, name, *fixes):
@@ -36,5 +52,7 @@ if __name__ == "__main__":
         patched(metadata, "smithay", "xwm", "selection", "subsurface", "cursor", "compositor"),
         patched(metadata, "wayland-backend", "counts", "removal"),
     ])
+    if rev := build_id(Path(metadata["workspace_root"])):
+        os.environ["AXIAL_BUILD_ID"] = rev
     os.environ["AXIAL_PATCHED_SMITHAY"] = "1"
     os.execvp("cargo", ["cargo", *sys.argv[1:2], "--config", f"paths={paths}", *sys.argv[2:]])

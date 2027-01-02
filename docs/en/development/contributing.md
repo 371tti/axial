@@ -17,6 +17,8 @@ target/debug/axial --check-config --config config.yaml
 
 The [build script](../../../packaging/cargo.py) applies project patches to a copy of the pinned Smithay revision. The default build puts `axial` and `axial-ui` together. WMC, settings and the information panel need both. Use `cargo build --locked -p axial-ui` for UI-only changes. Rebuild both after changing shared configuration types or commands.
 
+The standard build embeds the short Git commit ID, with `-dirty` for uncommitted changes to tracked files. To set an ID in CI, run `AXIAL_BUILD_ID=0123deadbeef python3 packaging/cargo.py build --locked`. Builds without a supplied ID use the ELF build ID when available. Check `axial --version` or the [diagnostic log](../troubleshooting/report.md).
+
 Build all binaries with `python3 packaging/cargo.py build --locked --workspace --bins`. Replace `target` in examples if you set `CARGO_TARGET_DIR`. Before running without installation, [check the GPU and outputs](testing.md).
 
 ## Standalone RD clients

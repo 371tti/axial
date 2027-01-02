@@ -23,7 +23,7 @@ type LayoutItem = axial_wm::LayoutItem<Snapshot>;
 type Result<T, E = Box<dyn Error>> = std::result::Result<T, E>;
 
 #[derive(Parser)]
-#[command(group = clap::ArgGroup::new("session").multiple(true), version, about = "Start an Axial Wayland session", args_conflicts_with_subcommands = true,
+#[command(group = clap::ArgGroup::new("session").multiple(true), version = diagnostics::version(), about = "Start an Axial Wayland session", args_conflicts_with_subcommands = true,
     after_help = "Home+Enter opens a terminal by default. Ctrl+Alt+F1..F12 switches VT. Ctrl+Alt+Esc exits.")]
 struct Args {
     #[command(subcommand)]

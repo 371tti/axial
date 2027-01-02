@@ -71,7 +71,18 @@ fn failed_desktop_start_is_visible_in_the_next_report() -> io::Result<()> {
     let home = dir.path();
     fs::create_dir_all(home.join("config/axial"))?;
     fs::write(home.join("config/axial/config.yaml"), "ime: inherit\n")?;
+    let version = axial(home).arg("--version").output()?;
+    let version = String::from_utf8_lossy(&version.stdout);
+    let version = version.trim();
+    let (_, build) = version
+        .split_once(" build=")
+        .expect("missing build identifier");
+    assert!(!build.is_empty());
+    if let Some(id) = option_env!("AXIAL_BUILD_ID") {
+        assert_eq!(build, id);
+    }
     let failed = axial(home)
+        .env("AXIAL_BUILD_ID", "ignored-at-runtime")
         .env("XDG_RUNTIME_DIR", home)
         .args(["--headless", "32x32", "--hz", "1001"])
         .output()?;
@@ -84,6 +95,9 @@ fn failed_desktop_start_is_visible_in_the_next_report() -> io::Result<()> {
     let preview = axial(home).arg("report").output()?;
     assert!(preview.status.success(), "{preview:?}");
     let text = String::from_utf8_lossy(&preview.stdout);
+    assert!(text.contains(&format!("[Session] {version} ")));
+    assert!(text.lines().next().is_some_and(|line| line.contains(build)));
+    assert!(!text.contains("ignored-at-runtime"));
     assert_eq!(text.matches(reason).count(), 1);
     for field in [
         "Kernel:",

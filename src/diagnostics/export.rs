@@ -1,4 +1,4 @@
-use super::{ENVIRONMENT, Result, VERSION, directory, system};
+use super::{ENVIRONMENT, Result, directory, system, version};
 use jiff::Timestamp;
 use std::{
     collections::HashMap,
@@ -35,7 +35,11 @@ fn read_log(path: &Path) -> Result<Option<String>> {
 
 pub(crate) fn report(output: Option<&Path>) -> Result<()> {
     let dir = directory()?;
-    let mut text = format!("Axial report {VERSION} generated={:.3}\n", Timestamp::now());
+    let mut text = format!(
+        "Axial report {} generated={:.3}\n",
+        version(),
+        Timestamp::now()
+    );
     let mut sections = HashMap::new();
     let mut found = false;
     for name in [

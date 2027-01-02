@@ -17,6 +17,8 @@ target/debug/axial --check-config --config config.yaml
 
 [ビルドスクリプト](../../../packaging/cargo.py)は固定した Smithay のコピーにプロジェクトの修正を適用します。既定では `axial` と `axial-ui` が同じ場所に生成されます。WMC、設定、情報画面には両方が必要です。UI だけの変更なら `cargo build --locked -p axial-ui`、共通の設定型やコマンドの変更なら両方を更新します。
 
+標準ビルドは Git の短縮コミット ID を埋め込みます。追跡ファイルに未コミットの変更がある場合は `-dirty` が付きます。CI などで指定するには `AXIAL_BUILD_ID=0123deadbeef python3 packaging/cargo.py build --locked` を使います。ID が渡されなかったビルドでは、利用できれば ELF の Build ID を表示します。`axial --version` と[診断ログ](../troubleshooting/report.md)で確認できます。
+
 全バイナリは `python3 packaging/cargo.py build --locked --workspace --bins` で作れます。`CARGO_TARGET_DIR` を指定した場合は以降の `target` を読み替えます。インストールせずに起動する前に [GPU と出力の確認](testing.md)を行います。
 
 ## RD クライアント単体

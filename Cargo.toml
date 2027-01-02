@@ -74,6 +74,7 @@ axial-renderer.workspace = true
 axial-wl.workspace = true
 axial-wm.workspace = true
 bitflags.workspace = true
+buildid = "1.1"
 cairo-rs = { version = "0.20", default-features = false }
 calloop = { version = "0.14.5", features = ["signals"] }
 clap.workspace = true
