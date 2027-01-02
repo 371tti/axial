@@ -30,6 +30,11 @@ Axial keeps the current and previous physical sessions and the latest headless s
 
 Here is the complete output of `axial report` after running `axial --headless 1920x1080 --hz 165 -- /usr/bin/false` with a separate state directory on this PC. The command `/usr/bin/false` always returns status 1. The line `startup client exited with exit status: 1` explains the exit. Axial did not panic in this example.
 
+This machine has two GPUs. The `DRM card1` and `DRM card2` entries under `[Environment]` list detected devices. The `Vulkan` line under `[Startup]` identifies the RTX 4070 SUPER as the rendering GPU. With `backend=headless`, `165000 mHz` means a 165 Hz virtual output.
+
+<details class="custom-block details">
+<summary>Full report after the startup client failed</summary>
+
 ```log
 Axial report 0.3.0 build=961333b58522 generated=2027-01-02T05:16:50.913Z
 
@@ -66,11 +71,14 @@ event handler at src/runtime.rs:452:35: startup client exited with exit status: 
 [Current environment] same as last-headless-session-error.log
 ```
 
-This machine has two GPUs. The `DRM card1` and `DRM card2` entries under `[Environment]` list detected devices. The `Vulkan` line under `[Startup]` identifies the RTX 4070 SUPER as the rendering GPU. With `backend=headless`, `165000 mHz` means a 165 Hz virtual output.
+</details>
 
 ### No saved diagnostics
 
 Here is the complete report from the same PC using the usual state directory. `No saved Axial diagnostics.` means only the current environment is available. **This cannot tell you whether Axial crashed.** [Check the system logs](problems.md#no-log-after-an-exit).
+
+<details class="custom-block details">
+<summary>Full report without saved diagnostics</summary>
 
 ```log
 Axial report 0.3.0 build=961333b58522 generated=2027-01-02T05:16:31.981Z
@@ -88,5 +96,7 @@ DRM card1: PCI 8086:7D67 driver i915
 DRM card2: PCI 10DE:2783 driver nvidia
 
 ```
+
+</details>
 
 [Troubleshoot by symptom](problems.md) · [Known issues](../../../todo.md)

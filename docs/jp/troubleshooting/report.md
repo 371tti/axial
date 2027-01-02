@@ -30,6 +30,11 @@ SDDM のセッションログには他のアプリの出力も混ざります。
 
 この PC で保存先を分け、`axial --headless 1920x1080 --hz 165 -- /usr/bin/false` を実行した後の `axial report` の全文です。`/usr/bin/false` は必ず終了コード 1 を返します。`startup client exited with exit status: 1` が終了理由です。この例では Axial の panic は発生していません。
 
+この例では GPU が 2 台あります。`[Environment]` の `DRM card1` と `DRM card2` は検出した機器で、描画に使ったのは `[Startup]` の `Vulkan` 行にある RTX 4070 SUPER です。`backend=headless` なので、`165000 mHz` は仮想出力の 165 Hz を示します。
+
+<details class="custom-block details">
+<summary>アプリ異常終了時のログ全文</summary>
+
 ```log
 Axial report 0.3.0 build=961333b58522 generated=2027-01-02T05:16:50.913Z
 
@@ -66,11 +71,14 @@ event handler at src/runtime.rs:452:35: startup client exited with exit status: 
 [Current environment] same as last-headless-session-error.log
 ```
 
-この例では GPU が 2 台あります。`[Environment]` の `DRM card1` と `DRM card2` は検出した機器で、描画に使ったのは `[Startup]` の `Vulkan` 行にある RTX 4070 SUPER です。`backend=headless` なので、`165000 mHz` は仮想出力の 165 Hz を示します。
+</details>
 
 ### 記録がない場合
 
 同じ PC で普段の保存先を使ったときの全文です。`No saved Axial diagnostics.` と出た場合は、現在の環境だけが分かります。**過去に異常終了したかどうかは判断できません。** [システムの記録を確認します](problems.md#終了したのにログがない)。
+
+<details class="custom-block details">
+<summary>記録がない場合のログ全文</summary>
 
 ```log
 Axial report 0.3.0 build=961333b58522 generated=2027-01-02T05:16:31.981Z
@@ -88,5 +96,7 @@ DRM card1: PCI 8086:7D67 driver i915
 DRM card2: PCI 10DE:2783 driver nvidia
 
 ```
+
+</details>
 
 [症状から調べる](problems.md) · [既知の課題](../../../todo.md)
