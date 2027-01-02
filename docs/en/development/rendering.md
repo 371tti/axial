@@ -31,4 +31,6 @@ First use, rotation changes, VT resume, physical lock, camera motion, zoom, cust
 
 [Recorded commands](../../../crates/axial-renderer/src/commands/replay.rs) must match target, rotation, area, layout, shader generation, timing instrumentation and ordered images and constants. Weak references identify images because handles can be recycled. Replaying commands still requires [leases and synchronization](buffers.md) on every submission.
 
+On the proprietary NVIDIA driver, Axial [sets `SIMULTANEOUS_USE`](nvidia.md) to reduce CPU time when recording again.
+
 Blend premultiplied linear RGB with source-over. Decode XRGB from sRGB with α = 1. For ARGB use `decode(rgb / α) × α` when α > 0 and black otherwise. Never transfer-encode alpha. Apply opacity and corner coverage to both RGB and alpha. Encode the final image including the background to sRGB once. See [shader inputs and outputs](../api/shader.md).

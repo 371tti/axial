@@ -36,5 +36,5 @@ For a blank screen, see [troubleshooting](troubleshooting/problems.md).
 [Code map](development/map.md) → [Design principles](development/principles.md) → [Architecture](development/architecture.md)
 
 - **Input and window management** · [WM and coordinates](development/wm.md) · [Wayland](development/wayland.md) · [Xwayland](development/xwayland.md)
-- **Rendering** · [Buffers](development/buffers.md) → [Scheduling](development/frames.md) → [Damage and composition](development/rendering.md) → [Outputs and capture](development/outputs.md)
+- **Rendering** · [Buffers](development/buffers.md) → [Scheduling](development/frames.md) → [Damage and composition](development/rendering.md) → [Outputs and capture](development/outputs.md) · [NVIDIA workaround](development/nvidia.md)
 - **Workflow** · [Build and release](development/contributing.md) · [Tests](development/testing.md) · [Statistics and benchmarks](development/performance.md)

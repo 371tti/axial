@@ -36,5 +36,5 @@
 [コードマップ](development/map.md) → [設計思想](development/principles.md) → [アーキテクチャ](development/architecture.md)
 
 - **入力と画面管理**　[WM と座標](development/wm.md) · [Wayland](development/wayland.md) · [Xwayland](development/xwayland.md)
-- **描画**　[バッファ](development/buffers.md) → [スケジューラー](development/frames.md) → [差分合成](development/rendering.md) → [出力と取得](development/outputs.md)
+- **描画**　[バッファ](development/buffers.md) → [スケジューラー](development/frames.md) → [差分合成](development/rendering.md) → [出力と取得](development/outputs.md) · [NVIDIA の回避策](development/nvidia.md)
 - **開発手順**　[ビルドとリリース](development/contributing.md) · [テスト](development/testing.md) · [統計と計測](development/performance.md)
