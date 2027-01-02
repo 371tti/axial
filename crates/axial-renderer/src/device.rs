@@ -398,9 +398,11 @@ impl Gpu {
             "Axial Vulkan: {} vendor={:#06x} device={:#06x} driver={:#x} render={:?}",
             self.name, props.vendor_id, props.device_id, props.driver_version, self.render
         );
-        // NVIDIA's proprietary driver spends much less CPU time resetting this
-        // buffer with SIMULTANEOUS_USE. We still wait for the fence before reuse.
         let command_usage = if driver.driver_id == vk::DriverId::NVIDIA_PROPRIETARY {
+            // Odd NVIDIA workaround: SIMULTANEOUS_USE may disable a driver optimization
+            // that makes vkResetCommandBuffer expensive. On an RTX 4070 SUPER (620.85.02),
+            // it cut mean reset CPU time from 71 to 2.5 µs while scrolling at 4K/165 Hz.
+            // We still wait for the fence before reusing the buffer.
             vk::CommandBufferUsageFlags::SIMULTANEOUS_USE
         } else {
             vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT
