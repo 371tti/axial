@@ -18,7 +18,8 @@ impl Source {
 
     fn load(self) -> Result<Rc<Preferences>, String> {
         match self {
-            Self::File(path) => edit::load(&path.get_untracked())
+            Self::File(path) => path
+                .with_untracked(|path| edit::load(path))
                 .map(Rc::new)
                 .map_err(|e| e.to_string()),
             Self::Sample(sample) => Ok(sample.get_untracked()),
@@ -27,7 +28,7 @@ impl Source {
 
     fn save(self, base: &Preferences, next: &Rc<Preferences>) -> Result<(), String> {
         match self {
-            Self::File(path) => save_file(&path.get_untracked(), base, next),
+            Self::File(path) => path.with_untracked(|path| save_file(path, base, next)),
             Self::Sample(sample) => {
                 sample.set(next.clone());
                 Ok(())
@@ -42,7 +43,6 @@ pub(super) struct Draft {
     base: Signal<Option<Rc<Preferences>>>,
     pub palette: Memo<Option<Palette>>,
     values: Signal<Option<Rc<Preferences>>>,
-    pub defaults: Signal<Rc<Preferences>>,
     pub message: Signal<String>,
     pub failed: Signal<bool>,
     pub source: Source,
@@ -56,7 +56,6 @@ impl Draft {
             base: signal(None),
             palette: Self::palette(values),
             values,
-            defaults: signal(Rc::default()),
             message: signal(String::new()),
             failed: signal(false),
             source,
@@ -114,9 +113,7 @@ impl Draft {
     }
 
     pub fn snapshot(self) -> Rc<Preferences> {
-        self.values
-            .get_untracked()
-            .expect("settings must load before taking a draft snapshot")
+        untrack(|| self.get())
     }
 
     pub fn get(self) -> Rc<Preferences> {
@@ -141,8 +138,7 @@ impl Draft {
 
     pub fn reset(self) {
         self.values.set(self.base.get_untracked());
-        self.message.set(String::new());
-        self.failed.set(false);
+        self.status("");
     }
 
     pub fn change(self, update: impl FnOnce(&mut Preferences)) {
@@ -167,16 +163,20 @@ impl Draft {
         if self.snapshot() == next {
             return;
         }
-        self.message
-            .set(if Some(&next) == self.base.get_untracked().as_ref() {
-                String::new()
-            } else if self.staged {
-                "Not applied".into()
-            } else {
-                "Saving…".into()
-            });
-        self.failed.set(false);
+        let saved = self.base.get_untracked();
+        self.status(if saved.as_ref() == Some(&next) {
+            ""
+        } else if self.staged {
+            "Not applied"
+        } else {
+            "Saving…"
+        });
         self.values.set(Some(next));
+    }
+
+    fn status(self, message: &str) {
+        self.failed.set_if_changed(false);
+        self.message.set_if_changed(message.into());
     }
 
     pub fn fail(self, error: String) {
@@ -197,8 +197,7 @@ impl Draft {
             return false;
         }
         self.base.set(Some(next));
-        self.failed.set(false);
-        self.message.set("Saved to config.yaml".into());
+        self.status("Saved to config.yaml");
         true
     }
 
@@ -216,14 +215,9 @@ impl Draft {
                 return self.fail("File changed. Discard edits to load the new settings.".into());
             }
         }
-        self.failed.set(false);
         self.base.set(disk.clone());
         self.values.set_if_changed(disk);
-        self.message.set(if discard {
-            String::new()
-        } else {
-            "Updated from disk".into()
-        });
+        self.status(if discard { "" } else { "Updated from disk" });
     }
 }
 

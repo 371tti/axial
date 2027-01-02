@@ -15,7 +15,7 @@
 
 ## Frame Callback
 
-[通知処理](../../../src/runtime/callbacks.rs)は、出力ごとの可視範囲、画面取得の要求、各 Seat のポインター移動を Surface ごとにまとめます。[時刻計算](../../../src/runtime/schedule.rs)は Wayland オブジェクトに触れずに通知時刻を決めます。通知候補を次回に持ち越さず、配列の領域だけを再利用します。
+[通知処理](../../../src/runtime/callbacks.rs)は出力ごとの可視範囲、画面取得の要求、各 Seat のポインター移動を Surface ごとにまとめます。[時刻計算](../../../src/runtime/schedule.rs)には出力番号と時刻を渡します。同期候補と前回の通知履歴をどちらも出力の登録順に保つと、参加する画面が変わっても両方を一度ずつたどれば照合できます。
 
 `wl_surface.frame` は提出済み、または[現在の表示と同じ画像](rendering.md)までの要求を commit 順に一度だけ完了できます。別出力の古い PageFlip で後続の要求を消費しません。通知だけなら GPU 提出を増やさず、[バッファの解放](buffers.md)も独立に進めます。
 

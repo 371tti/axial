@@ -44,7 +44,7 @@ config   -> management
 
 ## 物理出力と画面取得の確定
 
-[Desktop](../../../src/desktop.rs) は Viewport の登録時に、画面取得元を物理出力の番号か仮想 Viewport の ID に決めます。[画面取得](../../../crates/axial-wl/src/wayland/screencopy.rs)では、セッションを閉じた後も未完了のフレームが次の変更を受け取れます。セッションとフレームの両方を破棄した時点で変更通知の登録を解除します。
+[Desktop](../../../src/desktop.rs) は Viewport の登録時に、取得元を物理出力の番号か仮想 Viewport の ID に決めます。[画面取得](../../../crates/axial-wl/src/wayland/screencopy.rs)では接続の権限と要求を取得元の公開世代に結び付け、再公開後に古い要求が新しい画像を受け取るのを防ぎます。セッションだけを閉じても、残ったフレームは引き続き変更通知を受け取れます。
 
 [物理出力と画面取得](../../../src/runtime/presentation.rs)を同時に処理する場合も、GPU への提出は全体で同時に 1 件、PageFlip 待ちは出力ごとに 1 件です。A の表示を待つ間に B の描画を始められます。
 

@@ -268,49 +268,39 @@ pub(super) fn register(display: &DisplayHandle) {
 }
 bind_global!(Manager);
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        request: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        let sync = state
-            .sync
-            .as_mut()
-            .expect("syncobj manager request arrived without a DRM sync device");
-        match request {
-            manager::Request::GetSurface { id, surface } => {
-                if sync.pending.contains_key(&surface) {
-                    manager.post_error(
-                        manager::Error::SurfaceExists,
-                        "surface already has explicit sync",
-                    );
-                    return;
-                }
-                let resource = init.init(id, surface.clone());
-                sync.pending.insert(
-                    surface,
-                    Pending {
-                        resource,
-                        acquire: None,
-                        release: None,
-                    },
+dispatch_requests!(Manager, |state, _, manager, request, init| {
+    let sync = state
+        .sync
+        .as_mut()
+        .expect("syncobj manager request arrived without a DRM sync device");
+    match request {
+        manager::Request::GetSurface { id, surface } => {
+            if sync.pending.contains_key(&surface) {
+                manager.post_error(
+                    manager::Error::SurfaceExists,
+                    "surface already has explicit sync",
                 );
+                return;
             }
-            manager::Request::ImportTimeline { id, fd } => match Timeline::import(&sync.node, fd) {
-                Ok(timeline) => {
-                    init.init(id, Arc::new(timeline));
-                }
-                Err(e) => manager.post_error(manager::Error::InvalidTimeline, e.to_string()),
-            },
-            _ => {}
+            let resource = init.init(id, surface.clone());
+            sync.pending.insert(
+                surface,
+                Pending {
+                    resource,
+                    acquire: None,
+                    release: None,
+                },
+            );
         }
+        manager::Request::ImportTimeline { id, fd } => match Timeline::import(&sync.node, fd) {
+            Ok(timeline) => {
+                init.init(id, Arc::new(timeline));
+            }
+            Err(e) => manager.post_error(manager::Error::InvalidTimeline, e.to_string()),
+        },
+        _ => {}
     }
-}
+});
 
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [TimelineResource: Arc<Timeline>] => super::Ignore);
 

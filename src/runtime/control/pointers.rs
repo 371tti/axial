@@ -5,7 +5,7 @@ use crate::{
     desktop::{Damage, Desktop},
     draw::{Cursor, CursorMotion, DrawList},
 };
-use axial_core::{Camera, WindowId};
+use axial_core::WindowId;
 use axial_wl::CaptureSource;
 use std::time::Instant;
 
@@ -35,11 +35,6 @@ impl Controls {
     }
 }
 
-enum Projection<'a> {
-    Display { now: Instant, moving: &'a mut bool },
-    Capture(usize),
-}
-
 impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     fn assigned_pointer(&self, index: usize) -> Pointer<'_> {
         self.controls
@@ -58,7 +53,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         (pointer.viewport, pointer.position)
     }
 
-    fn pointers(&self) -> impl Iterator<Item = (usize, Pointer<'_>)> + Clone {
+    fn pointers(&self) -> impl Iterator<Item = (usize, Pointer<'_>)> {
         (0..self.inputs.len()).filter_map(|i| Some((i, self.controls.pointer(&self.desktop, i)?)))
     }
 
@@ -118,6 +113,40 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         }
     }
 
+    // A shared viewport has one image. Give its first seat (seat0 first)
+    // the black pointer, independent of the most recent input event.
+    fn cursor_style<'a>(&'a self, id: usize) -> impl Fn(usize, Pointer<'a>) -> Option<Cursor<'a>> {
+        let mut local = self
+            .pointers()
+            .filter_map(|(i, p)| (p.viewport == id).then_some(i));
+        let own = local.next();
+        let shared = local.next().is_some();
+        let locked = self.control.locked();
+        move |i, pointer| {
+            let source = pointer.viewport;
+            if (locked && self.desktop.output_for(source).is_some())
+                || matches!(pointer.image, CursorImageStatus::Hidden)
+            {
+                return None;
+            }
+            let tag = self
+                .controls
+                .seats
+                .get(i)
+                .and_then(|seat| seat.tag.as_ref());
+            Some(Cursor {
+                position: pointer.position,
+                image: pointer.image,
+                sprites: if Some(i) == own {
+                    &self.desktop.local_cursors
+                } else {
+                    &self.desktop.views[&source].style.cursors
+                },
+                tag: tag.filter(|_| shared || source != id),
+            })
+        }
+    }
+
     pub(in crate::runtime) fn draw_viewport(
         &self,
         layout: &Layout,
@@ -125,24 +154,30 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         cursor: bool,
         now: Instant,
     ) -> Result<DrawList> {
+        let size = self.desktop.views[&id].size;
+        let camera = layout.render_camera;
+        let camera_for = |source| self.wm.render_camera(source, now, camera, size);
         let mut moving = false;
-        let camera_for = |source| {
-            self.wm.render_camera(
-                source,
-                now,
-                layout.render_camera,
-                self.desktop.views[&id].size,
-            )
-        };
         let cursors = cursor.then(|| {
-            self.cursors(
-                id,
-                layout.render_camera,
-                Projection::Display {
-                    now,
-                    moving: &mut moving,
-                },
-            )
+            let style = self.cursor_style(id);
+            let moving = &mut moving;
+            self.pointers().filter_map(move |(i, pointer)| {
+                let source = pointer.viewport;
+                let mut cursor = style(i, pointer)?;
+                if source != id {
+                    let (source, animating) = camera_for(source);
+                    let motion = self.inputs[i]
+                        .cursor_motion
+                        .expect("damage processing samples assigned pointers before drawing");
+                    let (projected, changing) = motion.project(now, source, camera, size);
+                    *moving |= animating || changing;
+                    if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&projected[i])) {
+                        return None;
+                    }
+                    cursor.position = projected;
+                }
+                Some(cursor)
+            })
         });
         let mut list = self
             .desktop
@@ -150,72 +185,6 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         list.next_frame |= layout.next_frame;
         list.cursor_animation = moving;
         Ok(list)
-    }
-
-    fn cursors<'a>(
-        &'a self,
-        id: usize,
-        camera: Camera,
-        mut projection: Projection<'a>,
-    ) -> impl Iterator<Item = Cursor<'a>> {
-        let desktop = &self.desktop;
-        let size = desktop.views[&id].size;
-        let locked = self.control.locked();
-        // A shared viewport has one image. Give its first seat (seat0 first)
-        // the black pointer, independent of the most recent input event.
-        let sources = self.pointers();
-        let mut local = sources
-            .clone()
-            .filter_map(|(i, pointer)| (pointer.viewport == id).then_some(i));
-        let own = local.next();
-        let shared = local.next().is_some();
-        sources.filter_map(move |(i, pointer)| {
-            let Pointer {
-                viewport: source_id,
-                position,
-                image,
-            } = pointer;
-            if matches!(projection, Projection::Capture(seat) if i != seat)
-                || (locked && desktop.output_for(source_id).is_some())
-                || matches!(image, CursorImageStatus::Hidden)
-            {
-                return None;
-            }
-            let position = match &mut projection {
-                _ if source_id == id => position,
-                // Cursor-only subscribers have no animation ticks after the last input event.
-                Projection::Capture(_) => {
-                    CursorMotion::project_point(position, self.wm.camera(source_id), camera)
-                }
-                Projection::Display { now, moving } => {
-                    let (source, animating) = self.wm.render_camera(source_id, *now, camera, size);
-                    let motion = self.inputs[i]
-                        .cursor_motion
-                        .expect("damage processing samples assigned pointers before drawing");
-                    let (projected, changing) = motion.project(*now, source, camera, size);
-                    **moving |= animating || changing;
-                    if (0..2).any(|i| !(0.0..f64::from(size[i])).contains(&projected[i])) {
-                        return None;
-                    }
-                    projected
-                }
-            };
-            let tag = self
-                .controls
-                .seats
-                .get(i)
-                .and_then(|seat| seat.tag.as_ref());
-            Some(Cursor {
-                position,
-                image,
-                sprites: if Some(i) == own {
-                    &desktop.local_cursors
-                } else {
-                    &desktop.views[&source_id].style.cursors
-                },
-                tag: tag.filter(|_| shared || source_id != id),
-            })
-        })
     }
 
     pub(in crate::runtime) fn capture_pointer(
@@ -273,13 +242,21 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             }
             CaptureSource::Cursor(_) => unreachable!("a pointer requires a window or viewport"),
         };
-        let size = desktop.views[&id].size;
-        let Some(cursor) = self
-            .cursors(id, self.wm.camera(id), Projection::Capture(seat))
-            .next()
-        else {
+        let Some(pointer) = self.controls.pointer(desktop, seat) else {
             return Ok(None);
         };
-        sprite(cursor, size)
+        let source = pointer.viewport;
+        let Some(mut cursor) = self.cursor_style(id)(seat, pointer) else {
+            return Ok(None);
+        };
+        // Cursor-only subscribers have no animation ticks after the last input event.
+        if source != id {
+            cursor.position = CursorMotion::project_point(
+                cursor.position,
+                self.wm.camera(source),
+                self.wm.camera(id),
+            );
+        }
+        sprite(cursor, desktop.views[&id].size)
     }
 }

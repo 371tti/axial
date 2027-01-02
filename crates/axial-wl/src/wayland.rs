@@ -20,6 +20,24 @@ macro_rules! bind_global {
     };
 }
 
+// Resources without user data or a destruction hook only need request dispatch.
+// Keep the argument order of Dispatch::request, omitting the unit and display.
+macro_rules! dispatch_requests {
+    ($ty:ty, |$state:tt, $client:tt, $object:tt, $request:tt, $init:tt| $body:block $(,)?) => {
+        impl Dispatch<$ty, ()> for ProtocolState {
+            fn request(
+                $state: &mut Self,
+                $client: &Client,
+                $object: &$ty,
+                $request: <$ty as smithay::reexports::wayland_server::Resource>::Request,
+                _: &(),
+                _: &DisplayHandle,
+                $init: &mut DataInit<'_, Self>,
+            ) $body
+        }
+    };
+}
+
 // Delegate only resources without request handling or destruction side effects.
 struct Ignore;
 impl<I: Resource, D> Dispatch<I, D, ProtocolState> for Ignore {

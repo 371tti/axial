@@ -89,32 +89,22 @@ impl ProtocolState {
             .any(|top| top.wl_surface() == surface)
     }
 }
-impl Dispatch<Exporter, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        exporter: &Exporter,
-        request: exporter::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let exporter::Request::ExportToplevel { id, surface } = request {
-            if !state.has_toplevel(&surface) {
-                exporter.post_error(exporter::Error::InvalidSurface, "expected xdg_toplevel");
-                return;
-            }
-            let mut bytes = [0; 16];
-            if let Err(err) = getrandom::fill(&mut bytes) {
-                super::reject(exporter, &format!("cannot allocate foreign handle: {err}"));
-                return;
-            }
-            let key = format!("{:032x}", u128::from_ne_bytes(bytes));
-            state.foreign.exports.insert(key.clone(), surface);
-            init.init(id, key.clone()).handle(key);
+dispatch_requests!(Exporter, |state, _, exporter, request, init| {
+    if let exporter::Request::ExportToplevel { id, surface } = request {
+        if !state.has_toplevel(&surface) {
+            exporter.post_error(exporter::Error::InvalidSurface, "expected xdg_toplevel");
+            return;
         }
+        let mut bytes = [0; 16];
+        if let Err(err) = getrandom::fill(&mut bytes) {
+            super::reject(exporter, &format!("cannot allocate foreign handle: {err}"));
+            return;
+        }
+        let key = format!("{:032x}", u128::from_ne_bytes(bytes));
+        state.foreign.exports.insert(key.clone(), surface);
+        init.init(id, key.clone()).handle(key);
     }
-}
+});
 impl Dispatch<Exported, String> for ProtocolState {
     fn request(
         _: &mut Self,
@@ -132,26 +122,16 @@ impl Dispatch<Exported, String> for ProtocolState {
         }
     }
 }
-impl Dispatch<Importer, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Importer,
-        request: importer::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let importer::Request::ImportToplevel { id, handle } = request {
-            let import = init.init(id, ());
-            if state.foreign.exports.contains_key(&handle) {
-                state.foreign.imports.insert(import, handle);
-            } else {
-                import.destroyed();
-            }
+dispatch_requests!(Importer, |state, _, _, request, init| {
+    if let importer::Request::ImportToplevel { id, handle } = request {
+        let import = init.init(id, ());
+        if state.foreign.exports.contains_key(&handle) {
+            state.foreign.imports.insert(import, handle);
+        } else {
+            import.destroyed();
         }
     }
-}
+});
 impl Dispatch<Imported, ()> for ProtocolState {
     fn request(
         state: &mut Self,

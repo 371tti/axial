@@ -33,57 +33,48 @@ fn clip(size: [u32; 2], region: Option<[i32; 4]>) -> Option<Region> {
     bounds.intersection(Region::new((x, y).into(), (w, h).into()))
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Manager,
-        request: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        let (frame, cursor, output, region) = match request {
-            manager::Request::CaptureOutput {
-                frame,
-                overlay_cursor,
-                output,
-            } => (frame, overlay_cursor, output, None),
-            manager::Request::CaptureOutputRegion {
-                frame,
-                overlay_cursor,
-                output,
-                x,
-                y,
-                width,
-                height,
-            } => (frame, overlay_cursor, output, Some([x, y, width, height])),
-            _ => return,
-        };
-        let offer = state.output_source(&output).and_then(|(binding, size)| {
-            let region = clip(size, region)?;
-            // A wl_shm_pool size is a signed 32-bit byte count.
-            region.size.w.checked_mul(region.size.h)?.checked_mul(4)?;
-            Some(Offer {
-                binding,
-                cursor: cursor != 0,
-                region,
-            })
-        });
-        let size = offer.as_ref().map(|o| o.region.size);
-        let frame = init.init(frame, Mutex::new(offer));
-        if let Some(size) = size {
-            frame.buffer(
-                Format::Xrgb8888,
-                size.w as u32,
-                size.h as u32,
-                size.w as u32 * 4,
-            );
-        } else {
-            frame.failed();
-        }
+dispatch_requests!(Manager, |state, _, _, request, init| {
+    let (frame, cursor, output, region) = match request {
+        manager::Request::CaptureOutput {
+            frame,
+            overlay_cursor,
+            output,
+        } => (frame, overlay_cursor, output, None),
+        manager::Request::CaptureOutputRegion {
+            frame,
+            overlay_cursor,
+            output,
+            x,
+            y,
+            width,
+            height,
+        } => (frame, overlay_cursor, output, Some([x, y, width, height])),
+        _ => return,
+    };
+    let offer = output.data::<super::Viewport>().and_then(|view| {
+        let (binding, size) = state.copies.resolve(view.binding)?;
+        let region = clip(size, region)?;
+        // A wl_shm_pool size is a signed 32-bit byte count.
+        region.size.w.checked_mul(region.size.h)?.checked_mul(4)?;
+        Some(Offer {
+            binding,
+            cursor: cursor != 0,
+            region,
+        })
+    });
+    let size = offer.as_ref().map(|o| o.region.size);
+    let frame = init.init(frame, Mutex::new(offer));
+    if let Some(size) = size {
+        frame.buffer(
+            Format::Xrgb8888,
+            size.w as u32,
+            size.h as u32,
+            size.w as u32 * 4,
+        );
+    } else {
+        frame.failed();
     }
-}
+});
 
 impl Dispatch<Frame, Mutex<Option<Offer>>> for ProtocolState {
     fn request(
@@ -106,7 +97,7 @@ impl Dispatch<Frame, Mutex<Option<Offer>>> for ProtocolState {
             frame.post_error(frame::Error::AlreadyUsed, "frame already used");
             return;
         };
-        if state.copies.target(&offer.binding).is_none() {
+        if state.copies.target(offer.binding).is_none() {
             frame.failed();
             return;
         }

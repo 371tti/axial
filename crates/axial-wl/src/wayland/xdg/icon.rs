@@ -102,46 +102,36 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Manager,
-        req: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        match req {
-            manager::Request::CreateIcon { id } => {
-                let icon = init.init(id, ());
-                state.icons.live.insert(icon.id(), LiveIcon::default());
-            }
-            manager::Request::SetIcon { toplevel, icon } => {
-                let image = icon
-                    .map(|icon| {
-                        let live = state
-                            .icons
-                            .live
-                            .get_mut(&icon.id())
-                            .expect("set_icon refers to an unregistered toplevel icon");
-                        live.assigned = true;
-                        live.image.clone()
-                    })
-                    .unwrap_or_default();
-                let top = state
-                    .shell
-                    .get_toplevel(&toplevel)
-                    .expect("set_icon refers to a toplevel unknown to the XDG shell");
-                with_states(top.wl_surface(), |states| {
-                    *states.cached_state.get::<ToplevelIcon>().pending() = image;
-                });
-            }
-            manager::Request::Destroy => (),
-            _ => unreachable!("unhandled xdg_toplevel_icon_manager_v1 request"),
+dispatch_requests!(Manager, |state, _, _, req, init| {
+    match req {
+        manager::Request::CreateIcon { id } => {
+            let icon = init.init(id, ());
+            state.icons.live.insert(icon.id(), LiveIcon::default());
         }
+        manager::Request::SetIcon { toplevel, icon } => {
+            let image = icon
+                .map(|icon| {
+                    let live = state
+                        .icons
+                        .live
+                        .get_mut(&icon.id())
+                        .expect("set_icon refers to an unregistered toplevel icon");
+                    live.assigned = true;
+                    live.image.clone()
+                })
+                .unwrap_or_default();
+            let top = state
+                .shell
+                .get_toplevel(&toplevel)
+                .expect("set_icon refers to a toplevel unknown to the XDG shell");
+            with_states(top.wl_surface(), |states| {
+                *states.cached_state.get::<ToplevelIcon>().pending() = image;
+            });
+        }
+        manager::Request::Destroy => (),
+        _ => unreachable!("unhandled xdg_toplevel_icon_manager_v1 request"),
     }
-}
+});
 
 impl Dispatch<Icon, ()> for ProtocolState {
     fn request(

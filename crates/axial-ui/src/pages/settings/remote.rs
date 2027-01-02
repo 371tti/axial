@@ -36,7 +36,7 @@ pub(super) fn section(draft: Draft) -> Div {
             .child(dyn_view(move || {
                 let services = rows()
                     .child(rd(draft, serving))
-                    .child(card().rounded(5_f32).child(toggle(
+                    .child(row_card().child(toggle(
                         draft,
                         "Axial MCP",
                         "Turning off access closes active MCP views and releases their seats.",
@@ -82,10 +82,10 @@ fn mcp_defaults(draft: Draft) -> Div {
             Ok(())
         },
     );
-    let presets = group(
-        [(60, "1 min"), (300, "5 min"), (600, "10 min")],
-        move |seconds| draft.get().mcp_defaults.idle_timeout_secs == seconds,
-        move |seconds| draft.change(|p| p.mcp_defaults.idle_timeout_secs = seconds),
+    let presets = choices!(
+        draft,
+        mcp_defaults.idle_timeout_secs,
+        [(60, "1 min"), (300, "5 min"), (600, "10 min")]
     );
     let timeout = wrap(16.)
         .child(value_label(
@@ -138,8 +138,7 @@ fn rd(draft: Draft, enabled: Memo<bool>) -> Div {
         move || enabled.get(),
         move |on: bool| draft.change(|p| p.rd_server = on.then(|| address.get_untracked())),
     ));
-    card()
-        .rounded(5_f32)
+    row_card()
         .child(
             row()
                 .gap(12_f32)

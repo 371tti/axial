@@ -49,32 +49,22 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        request: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let manager::Request::GetBackgroundEffect { id, surface } = request {
-            init.init(id, surface.downgrade());
-            with_states(&surface, |s| {
-                if s.data_map
-                    .get::<SurfaceInfo>()
-                    .is_some_and(|info| info.has_effect.replace(true))
-                {
-                    manager.post_error(
-                        manager::Error::BackgroundEffectExists,
-                        "surface already has a background effect",
-                    );
-                }
-            });
-        }
+dispatch_requests!(Manager, |_, _, manager, request, init| {
+    if let manager::Request::GetBackgroundEffect { id, surface } = request {
+        init.init(id, surface.downgrade());
+        with_states(&surface, |s| {
+            if s.data_map
+                .get::<SurfaceInfo>()
+                .is_some_and(|info| info.has_effect.replace(true))
+            {
+                manager.post_error(
+                    manager::Error::BackgroundEffectExists,
+                    "surface already has a background effect",
+                );
+            }
+        });
     }
-}
+});
 
 impl Dispatch<Effect, Weak<WlSurface>> for ProtocolState {
     fn request(
@@ -125,33 +115,21 @@ struct KdeBlur {
 
 bind_global!(KdeManager);
 
-impl Dispatch<KdeManager, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &KdeManager,
-        req: kde::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        match req {
-            kde::Request::Create { id, surface } => {
-                init.init(
-                    id,
-                    KdeBlur {
-                        surface: surface.downgrade(),
-                        region: Mutex::default(),
-                    },
-                );
-            }
-            kde::Request::Unset { surface } => {
-                with_states(&surface, |s| set_blur(s, Arc::default()))
-            }
-            _ => {}
+dispatch_requests!(KdeManager, |_, _, _, req, init| {
+    match req {
+        kde::Request::Create { id, surface } => {
+            init.init(
+                id,
+                KdeBlur {
+                    surface: surface.downgrade(),
+                    region: Mutex::default(),
+                },
+            );
         }
+        kde::Request::Unset { surface } => with_states(&surface, |s| set_blur(s, Arc::default())),
+        _ => {}
     }
-}
+});
 
 impl Dispatch<Blur, KdeBlur> for ProtocolState {
     fn request(

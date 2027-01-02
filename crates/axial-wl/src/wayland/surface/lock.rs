@@ -44,125 +44,104 @@ bind_global!(Manager, |client| client
     .get_data::<super::ClientState>()
     .is_some_and(|s| s.capture.get().is_none() && s.binding.is_none()));
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Manager,
-        req: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        let manager::Request::Lock { id } = req else {
-            return;
-        };
-        let owner = init.init(id, ());
-        if state.lock.is_some() {
-            owner.finished();
-            return;
-        }
-        if let Some(client) = owner.client() {
-            state.routes.remove(&client.id());
-        }
-        state.cancel_preview();
-        state.preview.cancel_recordings();
-        state.lock = Some(Session {
-            owner,
-            confirmed: false,
-            covered: HashSet::new(),
-            surfaces: HashMap::new(),
-        });
-        for i in 0..state.outputs.len() {
-            state.stop_source(CaptureSource::Physical(i));
-        }
-        state.events.push_back(WlEvent::LockChanged);
+dispatch_requests!(Manager, |state, _, _, req, init| {
+    let manager::Request::Lock { id } = req else {
+        return;
+    };
+    let owner = init.init(id, ());
+    if state.lock.is_some() {
+        owner.finished();
+        return;
     }
-}
+    if let Some(client) = owner.client() {
+        state.routes.remove(&client.id());
+    }
+    state.cancel_preview();
+    state.preview.cancel_recordings();
+    state.lock = Some(Session {
+        owner,
+        confirmed: false,
+        covered: HashSet::new(),
+        surfaces: HashMap::new(),
+    });
+    for i in 0..state.outputs.len() {
+        state.stop_source(CaptureSource::Physical(i));
+    }
+    state.events.push_back(WlEvent::LockChanged);
+});
 
-impl Dispatch<Lock, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        owner: &Lock,
-        req: lock::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        let active = state
-            .lock
-            .as_mut()
-            .filter(|session| session.owner == *owner);
-        match req {
-            lock::Request::UnlockAndDestroy => {
-                if !active.is_some_and(|s| s.confirmed) {
-                    owner.post_error(lock::Error::InvalidUnlock, "this lock was not confirmed");
-                    return;
-                }
-                state.lock = None;
-                state.publish_physical_captures();
-                state.events.push_back(WlEvent::LockChanged);
+dispatch_requests!(Lock, |state, _, owner, req, init| {
+    let active = state
+        .lock
+        .as_mut()
+        .filter(|session| session.owner == *owner);
+    match req {
+        lock::Request::UnlockAndDestroy => {
+            if !active.is_some_and(|s| s.confirmed) {
+                owner.post_error(lock::Error::InvalidUnlock, "this lock was not confirmed");
+                return;
             }
-            lock::Request::Destroy => {
-                if active.is_some_and(|s| s.confirmed) {
-                    owner.post_error(lock::Error::InvalidDestroy, "unlock required");
-                }
-            }
-            lock::Request::GetLockSurface {
-                id,
-                surface,
-                output,
-            } => {
-                let role = init.init(id, ());
-                let Some(session) = active else { return };
-                let Some((index, monitor)) =
-                    connected(&state.outputs).find(|(_, o)| o.owns(&output))
-                else {
-                    return;
-                };
-                if session.surfaces.contains_key(&index) {
-                    owner.post_error(lock::Error::DuplicateOutput, "duplicate output");
-                    return;
-                }
-                if give_role(&surface, "ext_session_lock_surface_v1").is_err() {
-                    owner.post_error(lock::Error::Role, "surface already has a role");
-                    return;
-                }
-                if with_states(&surface, |s| {
-                    s.data_map
-                        .get::<SurfaceInfo>()
-                        .is_some_and(|i| i.buffer.get().is_some())
-                        || !matches!(
-                            s.cached_state.get::<Changes>().pending().buffer,
-                            BufferUpdate::Unchanged
-                        )
-                }) {
-                    owner.post_error(
-                        lock::Error::AlreadyConstructed,
-                        "lock surface already has a buffer",
-                    );
-                    return;
-                }
-                let size = super::super::layout::logical_size(monitor);
-                let size = [size.w as u32, size.h as u32];
-                let serial = SERIAL_COUNTER.next_serial().into();
-                role.configure(serial, size[0], size[1]);
-                session.surfaces.insert(
-                    index,
-                    LockView {
-                        surface,
-                        role,
-                        serial,
-                        acked: false,
-                        size,
-                    },
-                );
-            }
-            _ => {}
+            state.lock = None;
+            state.publish_physical_captures();
+            state.events.push_back(WlEvent::LockChanged);
         }
+        lock::Request::Destroy => {
+            if active.is_some_and(|s| s.confirmed) {
+                owner.post_error(lock::Error::InvalidDestroy, "unlock required");
+            }
+        }
+        lock::Request::GetLockSurface {
+            id,
+            surface,
+            output,
+        } => {
+            let role = init.init(id, ());
+            let Some(session) = active else { return };
+            let Some((index, monitor)) = connected(&state.outputs).find(|(_, o)| o.owns(&output))
+            else {
+                return;
+            };
+            if session.surfaces.contains_key(&index) {
+                owner.post_error(lock::Error::DuplicateOutput, "duplicate output");
+                return;
+            }
+            if give_role(&surface, "ext_session_lock_surface_v1").is_err() {
+                owner.post_error(lock::Error::Role, "surface already has a role");
+                return;
+            }
+            if with_states(&surface, |s| {
+                s.data_map
+                    .get::<SurfaceInfo>()
+                    .is_some_and(|i| i.buffer.get().is_some())
+                    || !matches!(
+                        s.cached_state.get::<Changes>().pending().buffer,
+                        BufferUpdate::Unchanged
+                    )
+            }) {
+                owner.post_error(
+                    lock::Error::AlreadyConstructed,
+                    "lock surface already has a buffer",
+                );
+                return;
+            }
+            let size = super::super::layout::logical_size(monitor);
+            let size = [size.w as u32, size.h as u32];
+            let serial = SERIAL_COUNTER.next_serial().into();
+            role.configure(serial, size[0], size[1]);
+            session.surfaces.insert(
+                index,
+                LockView {
+                    surface,
+                    role,
+                    serial,
+                    acked: false,
+                    size,
+                },
+            );
+        }
+        _ => {}
     }
-}
+});
 
 impl Dispatch<Role, ()> for ProtocolState {
     fn request(

@@ -115,6 +115,24 @@ fn row() -> Div {
     div().flex().flex_row().items_center()
 }
 
+fn column(gap: f32) -> Div {
+    div().flex().flex_col().gap(gap)
+}
+
+// Shared outer corners join consecutive rows while keeping the content inside the group.
+fn rows() -> Div {
+    column(3.).flex_none().rounded(18_f32).overflow_clip()
+}
+
+fn scroll_area(gutter: f32) -> Div {
+    div()
+        .flex_1()
+        .min_h(0.)
+        .mr(-gutter)
+        .pr(gutter)
+        .overflow_y_scroll()
+}
+
 const CATEGORIES: &[&[Page]] = &[
     &[
         Page::Appearance,
@@ -127,7 +145,14 @@ const CATEGORIES: &[&[Page]] = &[
     &[Page::Info],
 ];
 
-const GRAPHICS: [Page; 4] = [Page::Layout, Page::Startup, Page::Scheduling, Page::Shaders];
+const GRAPHICS: &[Page] = &[Page::Layout, Page::Startup, Page::Scheduling, Page::Shaders];
+
+fn categories(searching: bool) -> impl Iterator<Item = &'static [Page]> {
+    CATEGORIES
+        .iter()
+        .copied()
+        .chain(searching.then_some(GRAPHICS))
+}
 
 impl Page {
     fn parent(self) -> Option<Self> {
@@ -239,14 +264,7 @@ fn sidebar(
                     if needle.is_empty() {
                         return;
                     }
-                    let pages = || {
-                        CATEGORIES
-                            .iter()
-                            .copied()
-                            .chain([GRAPHICS.as_slice()])
-                            .flatten()
-                            .copied()
-                    };
+                    let pages = || categories(true).flatten().copied();
                     if let Some(id) = pages()
                         .find(|id| id.details().0.to_lowercase().starts_with(&needle))
                         .or_else(|| pages().find(|id| id.matches(&needle)))
@@ -267,24 +285,13 @@ fn sidebar(
             }
             icon_button(icons::CLOSE).on_click(move |_| query.set(String::new()))
         }));
-    let categories = dyn_view(move || {
+    let navigation = dyn_view(move || {
         let needle = query.get().trim().to_lowercase();
         let searching = !needle.is_empty();
-        let mut content = div().flex().flex_col().gap(14_f32);
+        let mut content = column(14.);
         let mut found = false;
-        for (index, group) in CATEGORIES
-            .iter()
-            .copied()
-            .chain(searching.then_some(GRAPHICS.as_slice()))
-            .enumerate()
-        {
-            let mut list = div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .gap(3_f32)
-                .rounded(18_f32)
-                .overflow_clip();
+        for (index, group) in categories(searching).enumerate() {
+            let mut list = rows();
             let mut empty = true;
             for &id in group {
                 let (label, hint, icon) = id.details();
@@ -342,12 +349,9 @@ fn sidebar(
                             })),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
+                        column(4.)
                             .flex_1()
                             .min_w(0.)
-                            .gap(4_f32)
                             .text_size(15_f32)
                             .child(label)
                             .child(
@@ -370,21 +374,10 @@ fn sidebar(
         }
         content
     });
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(16_f32)
+    let mut body = column(16.)
         .size_full()
         .child(search)
-        .child(
-            div()
-                .flex_1()
-                .min_h(0.)
-                .mr(-12_f32)
-                .pr(12_f32)
-                .overflow_y_scroll()
-                .child(categories),
-        );
+        .child(scroll_area(12.).child(navigation));
     if let Some(path) = path {
         let status = error.clone();
         body = body.child(
@@ -429,14 +422,11 @@ fn view(page: Signal<Page>, source: live::Source) -> Div {
     let panel = move |(section, ready): (Page, bool)| {
         let title = section.details().0;
         let dialog_height = signal(0_f32);
-        let panel = div()
+        let panel = column(24.)
             .absolute()
             .top(0.)
             .left(0.)
             .size_full()
-            .flex()
-            .flex_col()
-            .gap(24_f32)
             .on_resized(move |_, height| dialog_height.set_if_changed(height));
         let mut header = row()
             .flex_none()
@@ -569,11 +559,8 @@ fn open(target: PathBuf, status: SharedSignal<String>) {
 fn info() -> Div {
     let error = shared_signal(String::new());
     let status = error.clone();
-    div()
-        .flex()
-        .flex_col()
+    column(12.)
         .items_center()
-        .gap(12_f32)
         .child(
             div()
                 .text_size(22_f32)
@@ -581,12 +568,9 @@ fn info() -> Div {
         )
         .child(img(BANNER).w_full().aspect_ratio(3.0))
         .child(
-            div()
-                .flex()
-                .flex_col()
+            column(4.)
                 .items_center()
                 .mt(14_f32)
-                .gap(4_f32)
                 .text_size(18_f32)
                 .child("A Wayland compositor for Linux with an")
                 .child("infinite desktop you can pan and zoom."),

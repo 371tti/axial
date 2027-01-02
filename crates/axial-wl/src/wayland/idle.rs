@@ -61,46 +61,26 @@ impl IdleInhibitHandler for ProtocolState {
 
 bind_global!(Notifier);
 
-impl Dispatch<Notifier, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &Notifier,
-        request: Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        let (id, timeout, seat, input_only) = match request {
-            Request::GetIdleNotification { id, timeout, seat } => (id, timeout, seat, false),
-            Request::GetInputIdleNotification { id, timeout, seat } => (id, timeout, seat, true),
-            _ => return,
-        };
-        state
-            .idle
-            .watch(Listener::Ext(init.init(id, ())), &seat, timeout, input_only);
-    }
-}
+dispatch_requests!(Notifier, |state, _, _, request, init| {
+    let (id, timeout, seat, input_only) = match request {
+        Request::GetIdleNotification { id, timeout, seat } => (id, timeout, seat, false),
+        Request::GetInputIdleNotification { id, timeout, seat } => (id, timeout, seat, true),
+        _ => return,
+    };
+    state
+        .idle
+        .watch(Listener::Ext(init.init(id, ())), &seat, timeout, input_only);
+});
 
 bind_global!(KdeIdle);
 
-impl Dispatch<KdeIdle, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        _: &KdeIdle,
-        req: kde::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let kde::Request::GetIdleTimeout { id, seat, timeout } = req {
-            state
-                .idle
-                .watch(Listener::Kde(init.init(id, ())), &seat, timeout, false);
-        }
+dispatch_requests!(KdeIdle, |state, _, _, req, init| {
+    if let kde::Request::GetIdleTimeout { id, seat, timeout } = req {
+        state
+            .idle
+            .watch(Listener::Kde(init.init(id, ())), &seat, timeout, false);
     }
-}
+});
 
 impl Dispatch<Timer, ()> for ProtocolState {
     fn request(

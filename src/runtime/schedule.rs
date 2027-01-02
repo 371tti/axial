@@ -57,6 +57,14 @@ fn tick(
 }
 
 impl Opportunity {
+    fn selection(self, output: usize) -> Selection {
+        Selection {
+            at: self.at,
+            output,
+            tick: self.nominal,
+        }
+    }
+
     pub fn advance_to(&mut self, after: Instant, last: Option<Instant>) {
         // Preparation can move when outputs contend. Once a tick is used,
         // moving it later (or a small vblank correction) cannot grant it again.
@@ -312,30 +320,27 @@ pub(super) fn shared(mut clocks: Clocks, after: Instant, previous: &Ticks) -> (S
         .map(|(_, c)| c.priority)
         .max()
         .expect("Shared frame callback selection requires at least one synchronized output");
+    // Both lists follow viewport registration order, including after hotplug.
+    // Intersect them once rather than scanning all previous ticks per output.
+    let mut previous = previous.iter().peekable();
     clocks.retain(|(_, c)| c.priority == priority);
     for (id, c) in &mut clocks {
-        let last = previous.iter().find(|(i, _)| i == id).map(|&(_, t)| t);
+        while previous.next_if(|(i, _)| *i < *id).is_some() {}
+        let last = previous.peek().filter(|(i, _)| *i == *id).map(|(_, t)| *t);
         c.advance_to(after, last);
     }
     let &(owner, fast) = clocks
         .iter()
         .min_by_key(|(id, c)| (c.period, c.nominal, *id))
         .expect("Priority filtering must retain at least one frame callback owner");
-    let mut target = Selection {
-        at: fast.at,
-        output: owner,
-        tick: fast.nominal,
-    };
+    let mut target = fast.selection(owner);
     let mut ticks = Ticks::new();
-    for &(id, c) in &clocks {
-        if c.nominal >= fast.nominal - fast.period / 2 && c.nominal < fast.nominal + fast.period / 2
-        {
+    let half = fast.period / 2;
+    let group = fast.nominal - half..fast.nominal + half;
+    for (id, c) in clocks {
+        if group.contains(&c.nominal) {
             if c.at < target.at {
-                target = Selection {
-                    at: c.at,
-                    output: id,
-                    tick: c.nominal,
-                };
+                target = c.selection(id);
             }
             ticks.push((id, c.nominal));
         }
@@ -345,32 +350,18 @@ pub(super) fn shared(mut clocks: Clocks, after: Instant, previous: &Ticks) -> (S
 
 #[derive(Clone, Copy)]
 pub(super) struct Timer {
-    target: Selection,
-    priority: i32,
-    lead: Duration,
-    pub at: Instant,
-}
-
-/// Only clients with a measured response and a synchronized output participate.
-/// Payloads travel with their slots and are opaque to the placement algorithm.
-pub(super) struct Callback<T> {
     pub target: Selection,
-    pub timer: Option<Timer>,
     pub priority: i32,
     pub lead: Duration,
     pub at: Instant,
-    pub payload: T,
 }
 
-impl<T> Callback<T> {
-    pub fn planned(&self) -> Timer {
-        Timer {
-            target: self.target,
-            priority: self.priority,
-            lead: self.lead,
-            at: self.at,
-        }
-    }
+/// The initial time is the earliest permitted notification. Placement updates
+/// it in place and leaves the caller's payload untouched.
+pub(super) struct Callback<T> {
+    pub plan: Timer,
+    pub previous: Option<Timer>,
+    pub payload: T,
 }
 
 pub(super) fn place<T>(
@@ -383,41 +374,36 @@ pub(super) fn place<T>(
     if mode == Immediate {
         return;
     }
-    callbacks.sort_unstable_by_key(|c| (c.target, Reverse(c.priority)));
+    callbacks.sort_unstable_by_key(|c| (c.plan.target, Reverse(c.plan.priority)));
     let mut jobs = jobs.iter().peekable();
     let mut free = now;
-    for group in callbacks.chunk_by_mut(|a, b| a.target == b.target) {
-        let q = group[0].target.at;
+    for group in callbacks.chunk_by_mut(|a, b| a.plan.target == b.plan.target) {
+        let q = group[0].plan.target.at;
         while let Some(job) = jobs.next_if(|job| job.start() < q) {
             free = free.max(job.end());
         }
         // Delivering one rank does not shorten the plan for the others.
         // Replan on a new participant, priority, estimate or conflicting reservation.
         if group.iter().all(|c| {
-            c.timer.is_some_and(|t| {
-                t.target == c.target
-                    && t.priority == c.priority
-                    && t.lead == c.lead
-                    && t.at >= free.max(c.at)
+            c.previous.is_some_and(|t| {
+                t.target == c.plan.target
+                    && t.priority == c.plan.priority
+                    && t.lead == c.plan.lead
+                    && t.at >= free.max(c.plan.at)
             })
         }) {
             for c in group {
-                c.at = c
-                    .timer
-                    .expect("Reusing a callback plan requires each participant to retain its timer")
-                    .at;
+                c.plan = c
+                    .previous
+                    .expect("All callbacks in a reused group have a previous plan");
             }
             continue;
         }
         if mode == Batch {
-            let at = group
-                .iter()
-                .map(|c| q - c.lead)
-                .min()
-                .expect("Batch placement requires a callback in the current target group");
-            if at >= free && group.iter().all(|c| at >= c.at) {
+            let at = group.iter().fold(q, |at, c| at.min(q - c.plan.lead));
+            if at >= free && group.iter().all(|c| at >= c.plan.at) {
                 for c in group {
-                    c.at = at;
+                    c.plan.at = at;
                 }
                 continue;
             }
@@ -425,15 +411,15 @@ pub(super) fn place<T>(
             let mut finish = q;
             let mut fits = true;
             for (r, rank) in group
-                .chunk_by_mut(|a, b| a.priority == b.priority)
+                .chunk_by_mut(|a, b| a.plan.priority == b.plan.priority)
                 .enumerate()
             {
                 let mut width = Duration::ZERO;
                 for c in rank {
-                    width = width.max(c.lead);
-                    let at = finish - c.lead;
-                    fits &= at >= free.max(c.at);
-                    c.at = c.at.max(at);
+                    width = width.max(c.plan.lead);
+                    let at = finish - c.plan.lead;
+                    fits &= at >= free.max(c.plan.at);
+                    c.plan.at = c.plan.at.max(at);
                 }
                 if mode == Hybrid {
                     width = Duration::from_nanos_u128(width.as_nanos().unbounded_shr(r as u32));
@@ -447,7 +433,7 @@ pub(super) fn place<T>(
         // No partial placement. Every proposed time was <= Q - lead, so
         // max also restores each participant's original eligibility bound.
         for c in group {
-            c.at = c.at.max(q - c.lead);
+            c.plan.at = c.plan.at.max(q - c.plan.lead);
         }
     }
 }
@@ -471,38 +457,50 @@ mod tests {
         let fast = output(18180, 16180, 6060, 0);
         let mut slow = output(16667, 14667, 16667, 1);
         let clocks = |a, b| smallvec::smallvec![(0, a), (1, b)];
+        let expected = Selection {
+            at: at(14667),
+            output: 1,
+            tick: at(16667),
+        };
         let (q, ticks) = shared(clocks(fast, slow), start, &Ticks::new());
-        assert_eq!(
-            q,
-            Selection {
-                at: at(14667),
-                output: 1,
-                tick: at(16667)
-            }
-        );
+        assert_eq!(q, expected);
         assert_eq!(ticks.as_slice(), &[(1, at(16667))]);
         slow.priority = 0;
         let (q, ticks) = shared(clocks(fast, slow), start, &Ticks::new());
-        assert_eq!(
-            q,
-            Selection {
-                at: at(14667),
-                output: 1,
-                tick: at(16667)
-            }
-        );
-        assert_eq!(ticks.len(), 2);
+        assert_eq!(q, expected);
+        assert_eq!(ticks.as_slice(), &[(0, at(18180)), (1, at(16667))]);
         // A plan moved later after a grant. Neither output can send it twice.
         slow.at = at(15000);
         let (next, _) = shared(clocks(fast, slow), q.at, &ticks);
         assert_eq!(next.at, at(22240));
+        // Output 0 left the group. Output 1 must still skip its own used tick.
+        let (next, _) = shared(smallvec::smallvec![(1, slow)], q.at, &ticks);
+        assert_eq!(next.at, at(31667));
     }
+
+    fn callback(now: Instant, output: usize, priority: i32, us: u64) -> Callback<()> {
+        let q = now + D::from_millis(10);
+        Callback {
+            plan: Timer {
+                target: Selection {
+                    at: q,
+                    output,
+                    tick: q,
+                },
+                priority,
+                lead: D::from_micros(us),
+                at: now,
+            },
+            previous: None,
+            payload: (),
+        }
+    }
+
     #[test]
     fn callback_ranks_share_finish_times_and_never_shift_output_reservations() {
         use axial_config::ClientScheduling::*;
         let now = Instant::now();
         let us = D::from_micros;
-        let q = now + us(10000);
         // Deliberately interleave two outputs. Equal ranks have unequal costs.
         let run = |mode, jobs: &[Slot]| {
             let mut requests = [
@@ -513,21 +511,13 @@ mod tests {
                 (0, 2, 1000),
                 (0, 0, 2000),
             ]
-            .map(|(output, priority, lead)| Callback {
-                target: Selection {
-                    at: q,
-                    output,
-                    tick: q,
-                },
-                timer: None,
-                priority,
-                lead: us(lead),
-                at: now,
-                payload: (),
-            });
+            .map(|(output, priority, lead)| callback(now, output, priority, lead));
             place(mode, now, jobs, &mut requests);
-            requests.sort_unstable_by_key(|c| (c.target, Reverse(c.priority), Reverse(c.lead)));
-            requests.map(|c| (c.at - now).as_micros())
+            requests.sort_unstable_by_key(|c| {
+                let p = c.plan;
+                (p.target, Reverse(p.priority), Reverse(p.lead))
+            });
+            requests.map(|c| (c.plan.at - now).as_micros())
         };
         assert_eq!(run(Spread, &[]), [8000, 6000, 7000, 4000, 2000, 7000]);
         assert_eq!(run(Batch, &[]), [8000, 8000, 8000, 8000, 8000, 7000]);
@@ -548,29 +538,18 @@ mod tests {
     fn hybrid_keeps_the_gap_after_an_intermediate_rank_has_been_notified() {
         use axial_config::ClientScheduling::Hybrid;
         let now = Instant::now();
-        let q = now + D::from_millis(10);
-        let mut requests = [(2, 2000), (1, 3000), (0, 500)].map(|(priority, us)| Callback {
-            target: Selection {
-                at: q,
-                output: 0,
-                tick: q,
-            },
-            timer: None,
-            priority,
-            lead: D::from_micros(us),
-            at: now,
-            payload: (),
-        });
+        let mut requests =
+            [(2, 2000), (1, 3000), (0, 500)].map(|(priority, us)| callback(now, 0, priority, us));
         place(Hybrid, now, &[], &mut requests);
         let [mut high, middle, mut low] = requests;
-        assert_eq!(middle.at, now + D::from_millis(5));
+        assert_eq!(middle.plan.at, now + D::from_millis(5));
         for c in [&mut high, &mut low] {
-            c.timer = Some(c.planned());
-            c.at = now;
+            c.previous = Some(c.plan);
+            c.plan.at = now;
         }
         let mut remaining = [high, low];
-        place(Hybrid, middle.at, &[], &mut remaining);
-        assert_eq!(remaining[1].at, now + D::from_millis(6));
+        place(Hybrid, middle.plan.at, &[], &mut remaining);
+        assert_eq!(remaining[1].plan.at, now + D::from_millis(6));
     }
 
     #[test]

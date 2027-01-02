@@ -156,10 +156,10 @@ fn spares(draft: Draft) -> Div {
         .gap(12_f32)
         .max_w(pct(100.))
         .child(reset_fields!(draft, preallocated_seats))
-        .child(group(
-            seats.map(|n| (n, n.to_string())),
-            move |count| draft.get().preallocated_seats == count,
-            move |count| draft.change(|p| p.preallocated_seats = count),
+        .child(choices!(
+            draft,
+            preallocated_seats,
+            seats.map(|n| (n, n.to_string()))
         ))
         .child(entry(
             draft,

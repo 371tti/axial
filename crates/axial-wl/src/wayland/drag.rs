@@ -109,26 +109,16 @@ pub(super) fn register(display: &DisplayHandle) {
 }
 bind_global!(Manager);
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        request: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let manager::Request::GetXdgToplevelDrag { id, data_source } = request {
-            let Entry::Vacant(entry) = state.drags.sources.entry(data_source.clone()) else {
-                manager.post_error(manager::Error::InvalidSource, "data source already used");
-                return;
-            };
-            entry.insert(Usage::Toplevel(manager.clone(), Phase::Pending));
-            init.init(id, data_source);
-        }
+dispatch_requests!(Manager, |state, _, manager, request, init| {
+    if let manager::Request::GetXdgToplevelDrag { id, data_source } = request {
+        let Entry::Vacant(entry) = state.drags.sources.entry(data_source.clone()) else {
+            manager.post_error(manager::Error::InvalidSource, "data source already used");
+            return;
+        };
+        entry.insert(Usage::Toplevel(manager.clone(), Phase::Pending));
+        init.init(id, data_source);
     }
-}
+});
 
 impl Dispatch<Drag, WlDataSource> for ProtocolState {
     fn request(

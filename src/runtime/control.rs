@@ -237,46 +237,32 @@ impl Controls {
         &self,
         seats: &[PhysicalSeat],
     ) -> Result<Option<Vec<(usize, PhysicalSeat)>>> {
-        let mut free = Vec::new();
-        for (i, slot) in self.seats.iter().enumerate().skip(1) {
-            if i < self.local_count || (self.pooled(i) && !slot.connected) {
-                free.push(i);
-            } else if seats.iter().any(|s| slot.uses_name(&s.name)) {
-                return Err(format!("Seat name is in use: {}", slot.owner_or_name()).into());
-            }
-        }
-        if free.len() < seats.len() - 1 {
-            return Ok(None);
-        }
         let mut slots = vec![None; seats.len()];
         slots[0] = Some(0);
-        for (slot, seat) in slots.iter_mut().zip(seats).skip(1) {
-            if let Some(pos) = free
-                .iter()
-                .position(|&i| self.seats[i].owner.as_ref() == Some(&seat.name))
+        let mut free = Vec::new();
+        for (i, slot) in self.seats.iter().enumerate().skip(1) {
+            if i >= self.local_count && (!self.pooled(i) || slot.connected) {
+                if seats.iter().any(|s| slot.uses_name(&s.name)) {
+                    return Err(format!("Seat name is in use: {}", slot.owner_or_name()).into());
+                }
+                continue;
+            }
+            if let Some(owner) = &slot.owner
+                && let Some(pos) = seats[1..].iter().position(|s| s.name == *owner)
             {
-                *slot = Some(free.remove(pos));
+                slots[pos + 1] = Some(i);
+            } else {
+                free.push(i);
             }
         }
         // Reuse a renamed active seat before taking another idle slot.
         free.sort_by_key(|&i| self.seats[i].owner.is_none());
         let mut free = free.into_iter();
-        Ok(Some(
-            slots
-                .into_iter()
-                .zip(seats.iter().cloned())
-                .map(|(slot, seat)| {
-                    (
-                        slot.unwrap_or_else(|| {
-                            free.next().expect(
-                                "Physical seat assignment exhausted slots after the capacity check",
-                            )
-                        }),
-                        seat,
-                    )
-                })
-                .collect(),
-        ))
+        Ok(slots
+            .into_iter()
+            .zip(seats)
+            .map(|(slot, seat)| Some((slot.or_else(|| free.next())?, seat.clone())))
+            .collect())
     }
 
     pub(super) fn set_mcp(&mut self, enabled: bool) {
@@ -565,33 +551,28 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     }
 
     fn view_request(&mut self, request: ViewRequest) -> Result<Reply> {
-        if let Some(login) = &self.greeter {
-            let active = self.desktop.active;
-            let name = &self.desktop.views[&active].name;
-            match &request {
-                ViewRequest::List => {
-                    let source = self.desktop.capture_source(active);
-                    let names = self
-                        .control
-                        .capture_generation(source)
-                        .map(|_| name.clone());
-                    return Ok(Reply::List(names.into_iter().collect()));
-                }
-                ViewRequest::Open(view) if view == name => {
-                    if !login.seat.can_open() {
-                        return Err("login screen already in use".into());
-                    }
-                    return self.open_view(active);
-                }
-                _ => return Err("only the active greeter viewport can be shared".into()),
+        let active = self.desktop.active;
+        let id = match (&self.greeter, request) {
+            (Some(_), ViewRequest::List) => {
+                let source = self.desktop.capture_source(active);
+                let names = self
+                    .control
+                    .capture_generation(source)
+                    .map(|_| self.desktop.views[&active].name.clone());
+                return Ok(Reply::List(names.into_iter().collect()));
             }
-        }
-        let id = match request {
-            ViewRequest::List => return Ok(Reply::List(self.view_names())),
-            ViewRequest::Mcp => return Ok(Reply::Mcp(self.controls.mcp_session()?)),
-            ViewRequest::Current => self.desktop.active,
-            ViewRequest::Open(name) => self.named_viewport(&name)?,
-            ViewRequest::Create(name, size, icon) => {
+            (Some(login), ViewRequest::Open(name)) if name == self.desktop.views[&active].name => {
+                if !login.seat.can_open() {
+                    return Err("login screen already in use".into());
+                }
+                active
+            }
+            (Some(_), _) => return Err("only the active greeter viewport can be shared".into()),
+            (None, ViewRequest::List) => return Ok(Reply::List(self.view_names())),
+            (None, ViewRequest::Mcp) => return Ok(Reply::Mcp(self.controls.mcp_session()?)),
+            (None, ViewRequest::Current) => active,
+            (None, ViewRequest::Open(name)) => self.named_viewport(&name)?,
+            (None, ViewRequest::Create(name, size, icon)) => {
                 if matches!(icon, ViewportIcon::Mcp) && !self.controls.mcp_enabled {
                     return Err("MCP is disabled".into());
                 }
@@ -601,10 +582,6 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 id
             }
         };
-        self.open_view(id)
-    }
-
-    fn open_view(&mut self, id: usize) -> Result<Reply> {
         let source = self.desktop.capture_source(id);
         let (fd, output) = self.control.viewport_socket(source)?;
         let generation = self
@@ -653,16 +630,16 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             .enumerate()
             .filter_map(|(i, seat)| {
                 if self.physical_seats.contains(&i) {
-                    Some((i, self.seat_label(i)))
-                } else if self.controls.pooled(i) {
-                    seat.owner
-                        .as_ref()
-                        .map(|name| (i, format!("virtual:{name}")))
-                } else if i >= self.controls.local_count {
-                    Some((i, format!("virtual:{}", seat.name)))
-                } else {
-                    None
+                    return Some((i, self.seat_label(i)));
                 }
+                let name = if self.controls.pooled(i) {
+                    seat.owner.as_ref()?
+                } else if i >= self.controls.local_count {
+                    &seat.name
+                } else {
+                    return None;
+                };
+                Some((i, format!("virtual:{name}")))
             })
             .collect()
     }
@@ -909,6 +886,10 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         {
             return Err("viewport changed or unavailable".into());
         }
+        let view = || {
+            self.desktop
+                .view_for(&self.control, self.seat_viewport(index))
+        };
         match command {
             Command::List => Ok(Reply::List(self.view_names())),
             Command::Destroy(name) if !primary => {
@@ -933,30 +914,22 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             _ if assigned.is_none() => Err("seat has no viewport".into()),
             Viewport(_, Action::Input(input)) => self.deliver_input(input),
             Viewport(_, Action::Info) => {
-                let (id, pointer) = self.input_target();
-                let focus = self
-                    .desktop
-                    .view_for(&self.control, id)
-                    .focused_window
-                    .map_or(0, |w| w.get());
+                let view = view();
                 Ok(Reply::Info {
-                    size: self.desktop.views[&id].size,
-                    pointer,
-                    origin: self.wm.viewport(id).origin(),
-                    scale: self.wm.camera(id).scale,
-                    focus,
+                    size: view.output_size,
+                    pointer: self.input_target().1,
+                    origin: self.wm.viewport(view.viewport).origin(),
+                    scale: self.wm.camera(view.viewport).scale,
+                    focus: view.focused_window.map_or(0, |w| w.get()),
                 })
             }
             Viewport(_, Action::Viewports) if !primary => Ok(Reply::Viewports(self.viewports())),
             Viewport(_, Action::Windows) if !primary => {
-                let view = self.desktop.view_for(&self.control, self.input_target().0);
-                Ok(Reply::Windows(view.window_list(&self.wm)))
+                Ok(Reply::Windows(view().window_list(&self.wm)))
             }
             Viewport(_, Action::Wmc(command)) if !primary => {
-                let view = self.desktop.view_for(&self.control, self.input_target().0);
-                let plan =
-                    self.execute_command(&self.wm.management_state(&view), &command, None)?;
-                Ok(Reply::Wmc(plan))
+                let state = self.wm.management_state(&view());
+                self.execute_command(&state, &command, None).map(Reply::Wmc)
             }
             Viewport(_, Action::Camera(command)) if !primary => self.camera_command(command),
             _ => Err("invalid command or arguments".into()),

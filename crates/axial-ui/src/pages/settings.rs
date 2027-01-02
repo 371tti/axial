@@ -1,9 +1,13 @@
-use super::*;
+use super::{live::Draft, *};
 use anti_webui::core::tree::with_doc;
 use axial_config::AnimationConfig;
-use std::time::{Duration, Instant};
+use std::{
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 
-use super::live::Draft;
+static DEFAULTS: LazyLock<Preferences> = LazyLock::new(Preferences::default);
+
 // Use the same fields for the dirty indicator and for restoring defaults.
 // Some controls (e.g. the terminal command and its shortcut) edit a pair.
 macro_rules! reset_fields {
@@ -12,6 +16,16 @@ macro_rules! reset_fields {
             $draft,
             |p, d| $(p.$($field).+ != d.$($field).+)||+,
             |p, d| { $(p.$($field).+.clone_from(&d.$($field).+);)+ },
+        )
+    };
+}
+
+macro_rules! choices {
+    ($draft:expr, $($field:ident).+, $items:expr $(,)?) => {
+        group(
+            $items,
+            move |value| $draft.get().$($field).+ == value,
+            move |value| $draft.change(|p| p.$($field).+ = value),
         )
     };
 }
@@ -63,13 +77,7 @@ pub(super) fn editor(
 }
 
 fn scroll(controls: Div) -> Div {
-    div()
-        .flex_1()
-        .min_h(0.)
-        .mr(-16_f32)
-        .pr(16_f32)
-        .overflow_y_scroll()
-        .child(controls.w_full().pb(12_f32))
+    scroll_area(16.).child(controls.w_full().pb(12_f32))
 }
 
 fn dialog_body(height: Signal<f32>) -> Div {
@@ -179,7 +187,7 @@ fn reset(
     changed: impl Fn(&Preferences, &Preferences) -> bool + 'static,
     restore: impl Fn(&mut Preferences, &Preferences) + Copy + 'static,
 ) -> Div {
-    let dirty = memo(move || changed(&draft.get(), &draft.defaults.get()));
+    let dirty = memo(move || changed(&draft.get(), &DEFAULTS));
     div().flex_none().size(32.).child(dyn_view(move || {
         if dirty.get() {
             row()
@@ -197,7 +205,7 @@ fn reset(
                 .child(sized_icon(icons::RESTART_ALT, 18.))
                 .on_click(move |e| {
                     e.stop_propagation();
-                    draft.change(|p| restore(p, &draft.defaults.get_untracked()));
+                    draft.change(|p| restore(p, &DEFAULTS));
                 })
         } else {
             div().hidden()
@@ -205,17 +213,8 @@ fn reset(
     }))
 }
 
-fn column(gap: f32) -> Div {
-    div().flex().flex_col().gap(gap)
-}
-
 fn wrap(gap: f32) -> Div {
     row().flex_wrap().gap(gap)
-}
-
-// Shared outer corners join consecutive settings without clipping their contents to each row.
-fn rows() -> Div {
-    column(3.).flex_none().rounded(18_f32).overflow_clip()
 }
 
 fn card() -> Div {
@@ -226,11 +225,27 @@ fn card() -> Div {
         .rounded(18_f32)
 }
 
+fn row_card() -> Div {
+    card().rounded(5_f32)
+}
+
+fn setting(
+    container: Div,
+    label: &'static str,
+    hint: &'static str,
+    restore: Div,
+    control: Div,
+) -> Div {
+    container
+        .child(description(label, hint))
+        .child(row().gap(12_f32).child(restore).child(control))
+}
+
 fn field_row() -> Div {
     wrap(16.)
+        .justify_end()
         .flex_none()
         .min_h(68.)
-        .justify_end()
         .dyn_style(|s| s.bg(color_scheme().surface_container))
         .rounded(5_f32)
         .px(INSET)
@@ -407,17 +422,17 @@ fn slider(
 }
 
 fn easing(draft: Draft) -> Div {
-    let presets = group(
+    let presets = choices!(
+        draft,
+        animation.easing,
         [
-            (draft.defaults.get_untracked().animation.easing, "Default"),
+            (DEFAULTS.animation.easing, "Default"),
             ([0., 0., 1., 1.], "Linear"),
             ([0.42, 0., 1., 1.], "Ease in"),
             ([0., 0., 0.58, 1.], "Ease out"),
             ([0.42, 0., 0.58, 1.], "Ease in-out"),
             ([0.34, 1.56, 0.64, 1.], "Overshoot"),
-        ],
-        move |curve| draft.get().animation.easing == curve,
-        move |curve| draft.change(|p| p.animation.easing = curve),
+        ]
     );
     let mut sliders = column(16.).flex_1().min_w(296.);
     for (i, label) in ["X1", "Y1", "X2", "Y2"].into_iter().enumerate() {
@@ -475,7 +490,7 @@ fn easing(draft: Draft) -> Div {
             "Window animations",
             rows()
                 .child(preview(draft, Page::Motion))
-                .child(card().rounded(5_f32).child(duration)),
+                .child(row_card().child(duration)),
         ))
         .child(section(
             "Easing",
@@ -485,11 +500,7 @@ fn easing(draft: Draft) -> Div {
                         .child(row().flex_1().min_w(104.).child("Preset").child(reset))
                         .child(presets),
                 )
-                .child(
-                    card()
-                        .rounded(5_f32)
-                        .child(wrap(32.).justify_center().child(curve).child(sliders)),
-                ),
+                .child(row_card().child(wrap(32.).justify_center().child(curve).child(sliders))),
         ))
 }
 
@@ -516,34 +527,34 @@ fn toggle(
 
 fn viewport(draft: Draft) -> Div {
     use axial_config::InitialPosition::{Avoid, Cascade, Center};
-    let position = group(
+    let position = choices!(
+        draft,
+        initial_position,
         [
             (Center, "Center"),
             (Cascade, "Cascade"),
             (Avoid, "Avoid overlap"),
-        ],
-        move |v| draft.get().initial_position == v,
-        move |v| draft.change(|p| p.initial_position = v),
+        ]
     );
-    let sizes = group(
+    let sizes = choices!(
+        draft,
+        initial_size,
         [
             ([Length::Vw(50), Length::Vh(100)], "Half"),
             ([Length::Vw(75), Length::Vh(100)], "Wide"),
             ([Length::Full; 2], "Full"),
-        ],
-        move |v| draft.get().initial_size == v,
-        move |v| draft.change(|p| p.initial_size = v),
+        ]
     );
-    let fps = group(
+    let fps = choices!(
+        draft,
+        thumbnail_fps,
         [
             (None, "Normal"),
             (Some(0), "Pause"),
             (Some(15), "15"),
             (Some(30), "30"),
             (Some(60), "60"),
-        ],
-        move |v| draft.get().thumbnail_fps == v,
-        move |v| draft.change(|p| p.thumbnail_fps = v),
+        ]
     );
     let size = move |axis: usize| {
         entry(
@@ -607,40 +618,29 @@ fn viewport(draft: Draft) -> Div {
                 .child(reset_fields!(draft, grid))
                 .child(dimensions(cell(0), cell(1))),
         )
-        .child(card().rounded(5_f32).child(slider(
+        .child(row_card().child(slider(
             draft,
             "Mod zoom",
             Scale::Percent(5.),
             |p| p.animation.mod_zoom * 100.,
             |p, v| p.animation.mod_zoom = v / 100.,
         )))
-        .child(card().rounded(5_f32).child(slider(
+        .child(row_card().child(slider(
             draft,
             "Grid opacity",
             Scale::Percent(0.),
             |p| f64::from(p.animation.grid_opacity) * 100.,
             |p, v| p.animation.grid_opacity = (v / 100.) as f32,
         )));
+    let window_size = setting(
+        wrap(16.).justify_end(),
+        "New window size",
+        "Width × height in grid cells, px, vw, vh or full.",
+        reset_fields!(draft, initial_size),
+        dimensions(size(0), size(1)),
+    );
     let windows = rows()
-        .child(
-            card()
-                .rounded(5_f32)
-                .child(
-                    wrap(16.)
-                        .justify_end()
-                        .child(description(
-                            "New window size",
-                            "Width × height in grid cells, px, vw, vh or full.",
-                        ))
-                        .child(
-                            row()
-                                .gap(12_f32)
-                                .child(reset_fields!(draft, initial_size))
-                                .child(dimensions(size(0), size(1))),
-                        ),
-                )
-                .child(sizes),
-        )
+        .child(row_card().child(window_size).child(sizes))
         .child(
             field_row()
                 .child(description(
@@ -654,20 +654,13 @@ fn viewport(draft: Draft) -> Div {
                 ),
         );
     let thumbnails = card()
-        .child(
-            wrap(16.)
-                .justify_end()
-                .child(description(
-                    "Thumbnail FPS",
-                    "Limit updates outside the normal viewport.",
-                ))
-                .child(
-                    row()
-                        .gap(12_f32)
-                        .child(reset_fields!(draft, thumbnail_fps))
-                        .child(rate),
-                ),
-        )
+        .child(setting(
+            wrap(16.).justify_end(),
+            "Thumbnail FPS",
+            "Limit updates outside the normal viewport.",
+            reset_fields!(draft, thumbnail_fps),
+            rate,
+        ))
         .child(fps);
     column(24.)
         .child(section("Grid and zoom", grid))
@@ -677,7 +670,7 @@ fn viewport(draft: Draft) -> Div {
 
 fn keyboard(draft: Draft, dialog_height: Signal<f32>) -> Div {
     let repeat = rows()
-        .child(card().rounded(5_f32).child(slider(
+        .child(row_card().child(slider(
             draft,
             "Repeat delay",
             Scale::Delay,
@@ -685,8 +678,7 @@ fn keyboard(draft: Draft, dialog_height: Signal<f32>) -> Div {
             |p, v| p.keyboard.repeat_delay_ms = v as i32,
         )))
         .child(
-            card()
-                .rounded(5_f32)
+            row_card()
                 .gap(8_f32)
                 .child(slider(
                     draft,
@@ -713,15 +705,11 @@ fn keyboard(draft: Draft, dialog_height: Signal<f32>) -> Div {
             .child(
                 wrap(12.)
                     .child(reset_fields!(draft, ime))
-                    .child(group(
-                        [
+                    .child(choices!(draft, ime, [
                             (Ime::Fcitx5, fcitx),
                             (Ime::Ibus, "IBus"),
                             (Ime::Inherit, "Inherit"),
-                        ],
-                        move |ime| draft.get().ime == ime,
-                        move |ime| draft.change(|p| p.ime = ime),
-                    )),
+                        ])),
             ),
     ).child(dyn_view(move || {
         if !using_fcitx.get() {
@@ -850,7 +838,7 @@ fn preview(draft: Draft, section: Page) -> Div {
                         )
                     })),
             );
-        return card().rounded(5_f32).child(track);
+        return row_card().child(track);
     }
     let scene = memo(move || {
         let p = draft.get();
@@ -871,9 +859,7 @@ fn preview(draft: Draft, section: Page) -> Div {
         };
         scene_view(c, unfocused, radius, zoom, opacity, cell, position)
     }));
-    card()
-        .rounded(5_f32)
-        .child(sample.cursor(CursorIcon::Pointer).on_click(move |_| play()))
+    row_card().child(sample.cursor(CursorIcon::Pointer).on_click(move |_| play()))
 }
 
 fn scene_view(

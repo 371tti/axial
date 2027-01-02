@@ -304,38 +304,28 @@ pub(super) fn register(display: &DisplayHandle) {
 }
 
 bind_global!(Manager);
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        _: &Manager,
-        req: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        if let manager::Request::GetTextInput { id, seat } = req {
-            let wire = Input::from_resource(&seat)
-                .expect("get_text_input refers to a wl_seat without seat data");
-            let source = state.input_seat(wire.clone(), &client.id());
-            let mut field = Field {
-                wire,
-                resource: init.init(id, ()),
-                focus: None,
-                serial: 0,
-                enabled: false,
-                pending: Pending::default(),
-            };
-            if let Some(target) = source.get_keyboard().and_then(|k| k.current_focus())
-                && target.0.id().same_client_as(&field.resource.id())
-                && state.text_destination(&target.0, &source).as_ref() == Some(&field.wire)
-            {
-                field.enter(&source, &target.0, state.text.methods.get_mut(&source));
-            }
-            state.text.fields.push(field);
+dispatch_requests!(Manager, |state, client, _, req, init| {
+    if let manager::Request::GetTextInput { id, seat } = req {
+        let wire = Input::from_resource(&seat)
+            .expect("get_text_input refers to a wl_seat without seat data");
+        let source = state.input_seat(wire.clone(), &client.id());
+        let mut field = Field {
+            wire,
+            resource: init.init(id, ()),
+            focus: None,
+            serial: 0,
+            enabled: false,
+            pending: Pending::default(),
+        };
+        if let Some(target) = source.get_keyboard().and_then(|k| k.current_focus())
+            && target.0.id().same_client_as(&field.resource.id())
+            && state.text_destination(&target.0, &source).as_ref() == Some(&field.wire)
+        {
+            field.enter(&source, &target.0, state.text.methods.get_mut(&source));
         }
+        state.text.fields.push(field);
     }
-}
+});
 
 impl Dispatch<Text, ()> for ProtocolState {
     fn request(
@@ -593,27 +583,17 @@ impl Dispatch<Methods, GlobalData> for ProtocolState {
 
 // The peer can queue child requests before it receives unavailable. Their
 // new IDs still need inert objects, without assigning a role or taking a grab.
-impl Dispatch<Method, ()> for ProtocolState {
-    fn request(
-        _: &mut Self,
-        _: &Client,
-        _: &Method,
-        req: method::Request,
-        _: &(),
-        _: &DisplayHandle,
-        init: &mut DataInit<'_, Self>,
-    ) {
-        match req {
-            method::Request::GrabKeyboard { keyboard } => {
-                init.init(keyboard, ());
-            }
-            method::Request::GetInputPopupSurface { id, .. } => {
-                init.init(id, ());
-            }
-            _ => {}
+dispatch_requests!(Method, |_, _, _, req, init| {
+    match req {
+        method::Request::GrabKeyboard { keyboard } => {
+            init.init(keyboard, ());
         }
+        method::Request::GetInputPopupSurface { id, .. } => {
+            init.init(id, ());
+        }
+        _ => {}
     }
-}
+});
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Grab: ()] => super::Ignore);
 smithay::reexports::wayland_server::delegate_dispatch!(ProtocolState: [Popup: ()] => super::Ignore);
 

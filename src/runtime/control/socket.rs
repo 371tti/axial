@@ -200,14 +200,10 @@ fn name(value: &str) -> Result<String> {
     Ok(value.into())
 }
 
-// The longest fixed-arity request has four fields. Keep a fifth to reject
-// trailing arguments. Text and WMC consume the original payload instead.
-fn words(fields: std::str::SplitAsciiWhitespace<'_>) -> SmallVec<[&str; 5]> {
-    fields.take(5).collect()
-}
-
+// Keep one extra field beyond the longest valid form to reject trailing arguments.
 fn view(line: &str) -> Result<ViewRequest> {
-    Ok(match words(line.split_ascii_whitespace()).as_slice() {
+    let fields: SmallVec<[&str; 5]> = line.split_ascii_whitespace().take(5).collect();
+    Ok(match fields.as_slice() {
         ["list"] => ViewRequest::List,
         ["mcp"] => ViewRequest::Mcp,
         ["current"] => ViewRequest::Current,
@@ -253,83 +249,76 @@ fn seat(line: &str) -> Result<Command> {
     let mut fields = body.split_ascii_whitespace();
     let op = fields.next().ok_or("missing command")?;
     let payload = body[op.len()..].trim_start();
-    let action = match op {
-        "wmc" => Action::Wmc(payload.into()),
-        "text" if target.is_some() => {
+    // Text and WMC consume the raw payload. Fixed forms take at most two arguments.
+    let args: SmallVec<[&str; 3]> = fields.take(3).collect();
+    let action = match (op, args.as_slice()) {
+        ("wmc", _) => Action::Wmc(payload.into()),
+        ("text", _) if target.is_some() => {
             let text: String = serde_json::from_str(payload).map_err(|_| "invalid text payload")?;
             if !control::valid_text(&text) {
                 return Err("expected 1–4000 UTF-8 bytes without NUL".into());
             }
             Action::Input(SeatInput::Text(text))
         }
-        _ => match (op, words(fields).as_slice()) {
-            ("attach", [value]) => Action::Attach((*value).into()),
-            ("info", []) => Action::Info,
-            ("viewports", []) => Action::Viewports,
-            ("windows", []) => Action::Windows,
-            ("view", [x, y]) => Action::Camera(CameraCommand::View([x.parse()?, y.parse()?])),
-            ("pan", [x, y]) => Action::Camera(CameraCommand::Pan([x.parse()?, y.parse()?])),
-            ("zoom", [scale]) => {
-                let scale = scale.parse()?;
-                if !(0.05..=20.).contains(&scale) {
-                    return Err("zoom must be between 0.05 and 20".into());
-                }
-                Action::Camera(CameraCommand::Zoom(scale))
+        ("attach", [value]) => Action::Attach((*value).into()),
+        ("info", []) => Action::Info,
+        ("viewports", []) => Action::Viewports,
+        ("windows", []) => Action::Windows,
+        ("view", [x, y]) => Action::Camera(CameraCommand::View([x.parse()?, y.parse()?])),
+        ("pan", [x, y]) => Action::Camera(CameraCommand::Pan([x.parse()?, y.parse()?])),
+        ("zoom", [scale]) => {
+            let scale = scale.parse()?;
+            if !(0.05..=20.).contains(&scale) {
+                return Err("zoom must be between 0.05 and 20".into());
             }
-            ("move" | "motion", [x, y]) => {
-                let xy = [x.parse::<f64>()?, y.parse::<f64>()?];
-                if op == "motion" {
-                    if !xy.iter().all(|n| n.abs() <= i32::MAX as f64) {
-                        return Err("invalid pointer delta".into());
-                    }
-                    Action::Input(SeatInput::Motion(xy))
-                } else {
-                    if !xy.iter().all(|n| n.is_finite()) {
-                        return Err("invalid pointer position".into());
-                    }
-                    Action::Input(SeatInput::Move(xy))
+            Action::Camera(CameraCommand::Zoom(scale))
+        }
+        ("move" | "motion", [x, y]) => {
+            let xy = [x.parse::<f64>()?, y.parse::<f64>()?];
+            if op == "motion" {
+                if !xy.iter().all(|n| n.abs() <= i32::MAX as f64) {
+                    return Err("invalid pointer delta".into());
                 }
-            }
-            ("key", [code, state]) => {
-                let code: u32 = code.parse()?;
-                if !(1..=767).contains(&code) {
-                    return Err("expected an evdev key".into());
+                Action::Input(SeatInput::Motion(xy))
+            } else {
+                if !xy.iter().all(|n| n.is_finite()) {
+                    return Err("invalid pointer position".into());
                 }
-                Action::Input(SeatInput::Key(code + 8, pressed(state)?))
+                Action::Input(SeatInput::Move(xy))
             }
-            ("button", [code, state]) => {
-                let code: u32 = code.parse()?;
-                if !(0x110..=0x11f).contains(&code) {
-                    return Err("expected an evdev mouse button".into());
-                }
-                Action::Input(SeatInput::Button(code, pressed(state)?))
+        }
+        ("key", [code, state]) => {
+            let code: u32 = code.parse()?;
+            if !(1..=767).contains(&code) {
+                return Err("expected an evdev key".into());
             }
-            ("scroll", [x, y]) => {
-                let delta = [x.parse()?, y.parse()?];
-                if !delta.iter().all(|d| (-1000..=1000).contains(d)) {
-                    return Err("scroll exceeds 1000 steps".into());
-                }
-                Action::Input(SeatInput::Scroll(delta))
+            Action::Input(SeatInput::Key(code + 8, pressed(state)?))
+        }
+        ("button", [code, state]) => {
+            let code: u32 = code.parse()?;
+            if !(0x110..=0x11f).contains(&code) {
+                return Err("expected an evdev mouse button".into());
             }
-            _ if target.is_some() => return Err("expected attach or input".into()),
-            ("claim", [value]) => return Ok(Command::Claim(name(value)?)),
-            ("create", [value]) => return Ok(Command::Create(name(value)?)),
-            ("destroy", [value]) => return Ok(Command::Destroy((*value).into())),
-            ("detach", []) => return Ok(Command::Detach),
-            ("list", []) => return Ok(Command::List),
-            ("capture", []) => return Ok(Command::Capture(None)),
-            ("capture", [value]) => return Ok(Command::Capture(Some((*value).into()))),
-            _ => return Err("invalid command or arguments".into()),
-        },
+            Action::Input(SeatInput::Button(code, pressed(state)?))
+        }
+        ("scroll", [x, y]) => {
+            let delta = [x.parse()?, y.parse()?];
+            if !delta.iter().all(|d| (-1000..=1000).contains(d)) {
+                return Err("scroll exceeds 1000 steps".into());
+            }
+            Action::Input(SeatInput::Scroll(delta))
+        }
+        _ if target.is_some() => return Err("expected attach or input".into()),
+        ("claim", [value]) => return Ok(Command::Claim(name(value)?)),
+        ("create", [value]) => return Ok(Command::Create(name(value)?)),
+        ("destroy", [value]) => return Ok(Command::Destroy((*value).into())),
+        ("detach", []) => return Ok(Command::Detach),
+        ("list", []) => return Ok(Command::List),
+        ("capture", []) => return Ok(Command::Capture(None)),
+        ("capture", [value]) => return Ok(Command::Capture(Some((*value).into()))),
+        _ => return Err("invalid command or arguments".into()),
     };
     Ok(Command::Viewport(target, action))
-}
-
-fn parse(connection: Endpoint<usize>, line: &str, answer: Answer) -> Result<Request> {
-    Ok(match connection {
-        Endpoint::Seat(index, _) => Request::Seat(index, seat(line)?, answer),
-        Endpoint::Views => Request::Views(view(line)?, answer),
-    })
 }
 
 fn descriptor(stream: &mut UnixStream, fd: OwnedFd, metadata: &str) -> io::Result<()> {
@@ -421,17 +410,20 @@ fn serve(
             continue;
         }
         let (answer, rx) = mpsc::channel();
-        let request = match parse(connection, line, answer) {
-            Ok(request) => request,
-            Err(e) => {
-                write_reply(stream.get_mut(), Reply::Error(e.to_string()))?;
-                continue;
+        let request = match connection {
+            Endpoint::Seat(index, _) => seat(line).map(|cmd| Request::Seat(index, cmd, answer)),
+            Endpoint::Views => view(line).map(|view| Request::Views(view, answer)),
+        };
+        let reply = match request {
+            Err(e) => Reply::Error(e.to_string()),
+            Ok(request) => {
+                if tx.send(request).is_err() {
+                    return Ok(());
+                }
+                let Ok(reply) = rx.recv() else { return Ok(()) };
+                reply
             }
         };
-        if tx.send(request).is_err() {
-            return Ok(());
-        }
-        let Ok(reply) = rx.recv() else { return Ok(()) };
         write_reply(stream.get_mut(), reply)?;
     }
 }

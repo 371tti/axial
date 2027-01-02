@@ -158,22 +158,12 @@ impl GlobalDispatch<Manager, ()> for ProtocolState {
     }
 }
 
-impl Dispatch<Manager, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        _: &Client,
-        manager: &Manager,
-        req: manager::Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-        if let manager::Request::Stop = req {
-            state.desktop.groups.retain(|(m, _)| m != manager);
-            manager.finished();
-        }
+dispatch_requests!(Manager, |state, _, manager, req, _| {
+    if let manager::Request::Stop = req {
+        state.desktop.groups.retain(|(m, _)| m != manager);
+        manager.finished();
     }
-}
+});
 
 // No workspace editing capabilities are advertised.
 impl Dispatch<Group, ()> for ProtocolState {

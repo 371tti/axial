@@ -129,12 +129,17 @@ impl Default for Scheduling {
 }
 
 impl Config {
-    pub fn scheduling(&self) -> Scheduling {
+    /// CLI layouts and headless sessions ignore saved connector clocks.
+    pub fn scheduling(&self, use_saved_outputs: bool) -> Scheduling {
         Scheduling {
             mode: self.client_scheduling,
             clients: self.client_sync.clone(),
             margin_us: self.frame_margin_us,
-            outputs: self.outputs.clone(),
+            outputs: if use_saved_outputs {
+                self.outputs.clone()
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -369,6 +374,15 @@ impl Config {
             )),
             Err(e) => Err(format!("{label}: {e}").into()),
         }
+    }
+
+    /// Invariants shared by the settings editor and session startup.
+    /// Commands and backend-specific resources are checked when applying the file.
+    pub fn validate_shared(&self) -> Result<(), Box<dyn Error>> {
+        self.validate_colors()?;
+        self.mcp_defaults.validate()?;
+        validate_physical_seats(&self.physical_seats)?;
+        Ok(())
     }
 
     pub fn validate_colors(&self) -> Result<(), Box<dyn Error>> {

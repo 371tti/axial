@@ -241,7 +241,7 @@ fn display_list(draft: Draft, ports: Vec<Connector>) -> Div {
                 None => div().dyn_style(|s| s.text_color(color_scheme().error))
                     .child("Unavailable. Reconnect this display or change the selection before restarting."),
             };
-            rows = rows.child(card().rounded(5_f32).child(line).child(choices).child(origin(draft, index)));
+            rows = rows.child(row_card().child(line).child(choices).child(origin(draft, index)));
         }
         for port in ports.iter().filter(|port| !names.iter().any(|n| port.matches(n))) {
             let mode = port.mode.as_ref()

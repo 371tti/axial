@@ -21,7 +21,7 @@
 | クライアントの要求 | `axial-wl` の[プロトコル別処理](../../../crates/axial-wl/src/wayland/)、[Xwayland](../../../crates/axial-wl/src/wayland/xwm.rs)、[設定用 XML](../../../crates/axial-wl/axial-settings-v1.xml) |
 | 描画範囲 | [Surface とウィンドウの対応](../../../src/desktop.rs)、`axial-core` の[描画要素と切り抜き](../../../crates/axial-core/src/scene.rs)・[可視領域と差分計算](../../../crates/axial-core/src/damage.rs) |
 | 描画内容 | [描画リスト](../../../src/draw.rs)、`axial-renderer` の[GPU コマンド](../../../crates/axial-renderer/src/commands.rs)・[シェーダー](../../../crates/axial-renderer/src/shader.slang)、[カスタムシェーダーの例](../../../examples/shaders/) |
-| フレームのタイミング | [描画予約](../../../src/runtime/schedule.rs)・[提出](../../../src/runtime/submit.rs)・[表示通知](../../../src/runtime/presentation.rs) |
+| フレームのタイミング | [描画予約](../../../src/runtime/schedule.rs)・[Frame Callback](../../../src/runtime/callbacks.rs)・[提出](../../../src/runtime/submit.rs)・[表示通知](../../../src/runtime/presentation.rs) |
 | モニター構成 | [GPU と出力の検出](../../../src/output.rs)、[接続変更](../../../src/runtime/outputs.rs)、[DRM/KMS](../../../crates/axial-wl/src/kms.rs) |
 
 ## 外部操作とリモートデスクトップ

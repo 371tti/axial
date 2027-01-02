@@ -150,10 +150,8 @@ fn parse(source: &str) -> Result<Config, Box<dyn Error>> {
     } else {
         serde_saphyr::from_str(source)?
     };
-    current.validate_colors()?;
+    current.validate_shared()?;
     current.animation.validate()?;
-    current.mcp_defaults.validate()?;
-    crate::validate_physical_seats(&current.physical_seats)?;
     Ok(current)
 }
 

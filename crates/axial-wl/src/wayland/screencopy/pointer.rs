@@ -44,25 +44,15 @@ impl ProtocolState {
         &mut self,
         init: &mut DataInit<'_, Self>,
         cursor: New<Cursor>,
-        source: Option<&SourceBinding>,
+        source: Option<SourceBinding>,
         pointer: WlPointer,
     ) {
         let parent = self.copies.resolve(source).and_then(|(binding, _)| {
             Some((binding.source, PointerHandle::from_resource(&pointer)?))
         });
-        let binding = parent.as_ref().map(|_| {
-            self.copies.next_generation += 1;
-            let id = CaptureSource::Cursor(self.copies.next_generation);
-            let target = self
-                .copies
-                .targets
-                .entry(id)
-                .or_insert_with(|| CaptureTarget {
-                    generation: self.copies.next_generation,
-                    ..Default::default()
-                });
-            SourceBinding::new(id, &target.viewers)
-        });
+        let binding = parent
+            .as_ref()
+            .map(|_| *self.copies.publish(CaptureSource::Cursor, [0, 0]).binding);
         let capture = Capture::new(binding, false);
         let cursor = init.init(
             cursor,

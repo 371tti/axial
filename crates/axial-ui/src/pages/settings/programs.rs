@@ -328,14 +328,14 @@ fn list(draft: Draft, selected: Selection, page: Page) -> Div {
                     |p, _| p.shell.clear(),
                 )),
             ))
-            .child(card().rounded(5_f32).child(toggle(
+            .child(row_card().child(toggle(
                 draft,
                 "X11 applications",
                 "Start Xwayland at login (package required).",
                 |p| p.xwayland,
                 |p, v| p.xwayland = v,
             )))
-            .child(card().rounded(5_f32).child(toggle(
+            .child(row_card().child(toggle(
                 draft,
                 "Application title bars",
                 "Ask apps to draw their window decorations.",

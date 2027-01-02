@@ -40,38 +40,28 @@ impl Enter {
 
 bind_global!(WpPointerWarpV1);
 
-impl Dispatch<WpPointerWarpV1, ()> for ProtocolState {
-    fn request(
-        state: &mut Self,
-        client: &Client,
-        _: &WpPointerWarpV1,
-        request: Request,
-        _: &(),
-        _: &DisplayHandle,
-        _: &mut DataInit<'_, Self>,
-    ) {
-        let Request::WarpPointer {
-            surface,
-            pointer,
-            x,
-            y,
-            serial,
-        } = request
-        else {
-            return;
-        };
-        let Some(wire) = PointerHandle::from_resource(&pointer) else {
-            return;
-        };
-        let Some(enter) = state.pointer_enters.values_mut().find(|enter| {
-            enter.serial == serial.into() && enter.wire == wire && enter.surface == surface
-        }) else {
-            return;
-        };
-        let scale = ClientState::compositor(client).client_scale();
-        enter.pending = Some([x / scale, y / scale]);
-    }
-}
+dispatch_requests!(WpPointerWarpV1, |state, client, _, request, _| {
+    let Request::WarpPointer {
+        surface,
+        pointer,
+        x,
+        y,
+        serial,
+    } = request
+    else {
+        return;
+    };
+    let Some(wire) = PointerHandle::from_resource(&pointer) else {
+        return;
+    };
+    let Some(enter) = state.pointer_enters.values_mut().find(|enter| {
+        enter.serial == serial.into() && enter.wire == wire && enter.surface == surface
+    }) else {
+        return;
+    };
+    let scale = ClientState::compositor(client).client_scale();
+    enter.pending = Some([x / scale, y / scale]);
+});
 
 impl WaylandControl {
     pub fn take_pointer_warp(&mut self) -> Option<(String, WlSurface, [f64; 2])> {

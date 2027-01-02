@@ -80,7 +80,9 @@ pub(super) fn section(live: Draft, height: Signal<f32>) -> Div {
                         .on_click(move |_| {
                             if online {
                                 draft.message.set("Applying…".into());
-                                trial.apply(preview::Change::Scheduling(draft.get().scheduling()));
+                                trial.apply(preview::Change::Scheduling(
+                                    draft.get().scheduling(true),
+                                ));
                             } else {
                                 save();
                             }
@@ -121,19 +123,14 @@ fn controls(draft: Draft, dialog_height: Signal<f32>, active: Option<Vec<String>
             Ok(())
         },
     );
-    let timing = rows().child(callback_timing(draft)).child(
-        field_row()
-            .child(description(
-                "Frame margin (µs)",
-                "Extra time for app response, preparation and delivery.",
-            ))
-            .child(
-                row()
-                    .gap(12_f32)
-                    .child(reset_fields!(draft, frame_margin_us))
-                    .child(margin),
-            ),
+    let margin = setting(
+        field_row(),
+        "Frame margin (µs)",
+        "Extra time for app response, preparation and delivery.",
+        reset_fields!(draft, frame_margin_us),
+        margin,
     );
+    let timing = rows().child(callback_timing(draft)).child(margin);
     column(24.)
         .child(timing)
         .child(super::section("Displays", displays(draft, active)))
@@ -157,8 +154,7 @@ fn callback_timing(draft: Draft) -> Div {
         move |choice| mode.get() == choice,
         move |choice| draft.change(|p| p.client_scheduling = choice),
     );
-    card()
-        .rounded(5_f32)
+    row_card()
         .child(
             wrap(16.)
                 .justify_end()

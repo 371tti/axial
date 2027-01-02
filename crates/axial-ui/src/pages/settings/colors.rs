@@ -34,8 +34,12 @@ impl Target {
     }
 }
 
+fn rgb8(rgb: [f64; 3]) -> [u8; 3] {
+    rgb.map(|n| (n * 255.).round() as u8)
+}
+
 fn hex(rgb: [f64; 3]) -> String {
-    let [r, g, b] = rgb.map(|n| (n * 255.).round() as u8);
+    let [r, g, b] = rgb8(rgb);
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
@@ -54,25 +58,21 @@ pub(super) fn colors(draft: Draft) -> Div {
     let relative = memo(move || draft.get().theme == Theme::Relative);
     let selected = signal(Target::Accent);
     let hidden = memo(move || draft.get().unfocused_border_color.is_none());
-    let modes = group(
-        [(Theme::Fixed, "Fixed"), (Theme::Relative, "Desktop")],
-        move |theme| draft.get().theme == theme,
-        move |theme| draft.change(|p| p.theme = theme),
+    let modes = choices!(
+        draft,
+        theme,
+        [(Theme::Fixed, "Fixed"), (Theme::Relative, "Desktop")]
     );
-    let theme = field_row()
-        .child(description(
-            "Color scheme",
-            "Choose an accent or follow the desktop theme.",
-        ))
-        .child(
-            row()
-                .gap(12_f32)
-                .child(reset_fields!(draft, theme))
-                .child(modes),
-        );
+    let theme = setting(
+        field_row(),
+        "Color scheme",
+        "Choose an accent or follow the desktop theme.",
+        reset_fields!(draft, theme),
+        modes,
+    );
     let window = rows()
         .child(preview(draft, Page::Appearance))
-        .child(card().rounded(5_f32).child(slider(
+        .child(row_card().child(slider(
             draft,
             "Corner radius",
             Scale::Radius,
@@ -354,7 +354,7 @@ fn picker(draft: Draft, target: Target) -> Div {
         [0.79, 0.84, 0.90],
     ] {
         let value = if color == target.default_rgb() {
-            target.get(&draft.defaults.get_untracked())
+            target.get(&DEFAULTS)
         } else {
             Some(color)
         };
@@ -367,7 +367,7 @@ fn picker(draft: Draft, target: Target) -> Div {
                 .text_color(foreground(paint(color)))
                 .cursor(CursorIcon::Pointer)
                 .child(text(move || {
-                    if hex(target.rgb(&draft.get())) == hex(color) {
+                    if rgb8(target.rgb(&draft.get())) == rgb8(color) {
                         "✓"
                     } else {
                         ""

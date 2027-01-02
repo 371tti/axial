@@ -44,7 +44,7 @@ The [event loop](../../../src/runtime.rs) uses `calloop` to wait for input, conn
 
 ## Physical presentation and capture
 
-[Desktop](../../../src/desktop.rs) assigns a physical output index or a virtual viewport ID as the capture source when it registers a viewport. In [screen capture](../../../crates/axial-wl/src/wayland/screencopy.rs), a pending frame can still receive damage after its session closes. The subscription ends when both the session and the frame have been destroyed.
+[Desktop](../../../src/desktop.rs) assigns a physical output index or a virtual viewport ID as the capture source when it registers a viewport. [Screen capture](../../../crates/axial-wl/src/wayland/screencopy.rs) ties connection permissions and requests to the source’s publication generation. An old request cannot receive images from a replacement source. A pending frame can still receive damage after its session closes.
 
 The [presentation path](../../../src/runtime/presentation.rs) below shows a physical output with a capture attached. One GPU submission can be in flight globally and one page flip per output. Output B can start rendering while A awaits its flip.
 

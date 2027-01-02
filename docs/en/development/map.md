@@ -21,7 +21,7 @@ See `[workspace]` in [Cargo.toml](../../../Cargo.toml) for the crate layout. The
 | Client requests | [Protocol handlers](../../../crates/axial-wl/src/wayland/), [Xwayland](../../../crates/axial-wl/src/wayland/xwm.rs) and [settings protocol XML](../../../crates/axial-wl/axial-settings-v1.xml) in `axial-wl` |
 | Redraw regions | [Surface-to-window mapping](../../../src/desktop.rs), [draw items and cropping](../../../crates/axial-core/src/scene.rs) and [visibility and damage](../../../crates/axial-core/src/damage.rs) in `axial-core` |
 | Drawing | [Draw list](../../../src/draw.rs), [GPU commands](../../../crates/axial-renderer/src/commands.rs) and [shaders](../../../crates/axial-renderer/src/shader.slang) in `axial-renderer`, plus [custom shader examples](../../../examples/shaders/) |
-| Frame timing | [Scheduling](../../../src/runtime/schedule.rs), [submission](../../../src/runtime/submit.rs) and [presentation feedback](../../../src/runtime/presentation.rs) |
+| Frame timing | [Scheduling](../../../src/runtime/schedule.rs), [frame callbacks](../../../src/runtime/callbacks.rs), [submission](../../../src/runtime/submit.rs) and [presentation feedback](../../../src/runtime/presentation.rs) |
 | Monitor setup | [GPU and output detection](../../../src/output.rs), [hotplug](../../../src/runtime/outputs.rs) and [DRM/KMS](../../../crates/axial-wl/src/kms.rs) |
 
 ## External control and remote desktop

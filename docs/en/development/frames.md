@@ -15,7 +15,7 @@ One commit has three distinct milestones. The client may prepare another frame, 
 
 ## Frame Callback
 
-The [callback dispatcher](../../../src/runtime/callbacks.rs) combines output visibility, capture requests and pointer movement across seats for each surface. The [scheduler](../../../src/runtime/schedule.rs) computes notification times without accessing Wayland objects. The dispatcher reuses the array storage and discards the candidates after each pass.
+The [callback dispatcher](../../../src/runtime/callbacks.rs) combines output visibility, capture requests and pointer movement across seats for each surface. It passes output indices and timing data to the [scheduler](../../../src/runtime/schedule.rs). Keeping both current opportunities and previous ticks in output registration order lets the scheduler match them in a single pass even when the set of outputs changes.
 
 Complete `wl_surface.frame` requests once in commit order through the submitted image or an [image matching the display](rendering.md). A late flip on another output cannot consume newer requests. Notification alone requires no GPU submission. [Buffer release](buffers.md) proceeds independently.
 

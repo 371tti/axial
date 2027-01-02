@@ -54,7 +54,6 @@ struct Notified {
 
 struct Delivery {
     surface: WlSurface,
-    hovered: bool,
     ticks: Ticks,
     copy: Option<ObjectId>,
     selection: Option<(Instant, Duration)>,
@@ -65,19 +64,7 @@ struct Visible {
     normal: bool,
     request: Option<ObjectId>,
     clocks: Clocks,
-    captured: bool,
-    hovered: bool,
-}
-
-impl Visible {
-    // Without a synchronized clock, each distinct capture request, image
-    // update or pointer motion grants at most one opportunity.
-    fn eligible(&self, updated: bool, last: &Notified) -> bool {
-        updated
-            || self.captured
-            || self.hovered
-            || (self.request.is_some() && self.request != last.copy)
-    }
+    granted: bool,
 }
 
 impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
@@ -141,27 +128,24 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         for (surface, &normal) in &self.callbacks.captured {
             let entry = pending.entry(surface.clone()).or_default();
             entry.normal |= normal;
-            entry.captured = true;
+            entry.granted = true;
         }
         // Between captures only a new motion can grant an extra opportunity.
         for input in &mut self.inputs {
-            let Some((id, surface)) = input.hover.take() else {
+            let Some((id, surface)) = &input.hover else {
                 continue;
             };
-            if let Some(view) = self.desktop.views.get(&id)
-                && self.control.callback_pending(&surface)
-            {
-                // Hit testing uses the current camera. A virtual view can move
-                // between copies, or receive input before its first copy.
-                let preview = self
-                    .control
-                    .visible(view.source())
-                    .is_some_and(|f| f.previews.contains(&surface));
-                let entry = pending.entry(surface.clone()).or_default();
-                entry.normal |= !preview;
-                entry.hovered = true;
-                input.hover = Some((id, surface));
-            }
+            let Some(view) = self.desktop.views.get(id) else {
+                input.hover = None;
+                continue;
+            };
+            // A virtual view can move between copies or receive input before its first copy.
+            let entry = pending.entry(surface.clone()).or_default();
+            entry.normal |= self
+                .control
+                .visible(view.source())
+                .is_none_or(|f| !f.previews.contains(surface));
+            entry.granted = true;
         }
         pending
     }
@@ -199,17 +183,14 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
         let pending = self.callback_requests(screens, active_outputs, now, margin);
         let mut wake = None;
         let schedule = self.scheduling.mode != ClientScheduling::Immediate;
-        let mut timed = std::mem::take(&mut self.callbacks.timed);
         let ranked = matches!(
             self.scheduling.mode,
             ClientScheduling::Spread | ClientScheduling::Hybrid
         );
         let focused = if ranked {
             (0..self.inputs.len())
-                .filter_map(|i| {
-                    let focus = self.control.keyboard_focus_for(i)?;
-                    self.desktop.owning_window(&focus, &self.control)
-                })
+                .filter_map(|i| self.control.keyboard_focus_for(i))
+                .filter_map(|s| self.desktop.owning_window(&s, &self.control))
                 .collect::<HashSet<_>>()
         } else {
             HashSet::new()
@@ -244,7 +225,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 );
                 (Some(q), ticks)
             } else {
-                if !visible.eligible(updated, last) {
+                // Each update, capture request or pointer motion grants one opportunity.
+                let new_copy = visible.request.is_some() && visible.request != last.copy;
+                if !updated && !visible.granted && !new_copy {
                     continue;
                 }
                 (None, Ticks::new())
@@ -263,7 +246,6 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
             }
             let delivery = Delivery {
                 surface,
-                hovered: visible.hovered,
                 ticks,
                 copy: visible.request,
                 selection: selection.map(|q| (q.at, screens[q.output].clock.period())),
@@ -282,68 +264,74 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                         .copied()
                         .unwrap_or_else(|| i32::from(focused.contains(&id)))
                 });
-                timed.push(schedule::Callback {
-                    target,
-                    priority,
-                    lead,
-                    at,
-                    timer: last.timer,
+                self.callbacks.timed.push(schedule::Callback {
+                    plan: schedule::Timer {
+                        target,
+                        priority,
+                        lead,
+                        at,
+                    },
+                    previous: last.timer,
                     payload: delivery,
                 });
             } else {
-                self.deliver(delivery, at, None, now, &mut wake);
+                last.deliver(&mut self.control, delivery, at, None, now, &mut wake);
             }
         }
-        schedule::place(self.scheduling.mode, now, jobs, &mut timed);
+        let timed = &mut self.callbacks.timed;
+        schedule::place(self.scheduling.mode, now, jobs, timed);
         for callback in timed.drain(..) {
-            let timer = callback.planned();
-            self.deliver(callback.payload, callback.at, Some(timer), now, &mut wake);
+            let plan = callback.plan;
+            let delivery = callback.payload;
+            let last = self
+                .callbacks
+                .history
+                .get_mut(&delivery.surface)
+                .expect("Timed callback lost its notification state during placement");
+            last.deliver(
+                &mut self.control,
+                delivery,
+                plan.at,
+                Some(plan),
+                now,
+                &mut wake,
+            );
         }
-        self.callbacks.timed = timed;
+        // A delivery consumes the grant even if a later commit is still pending.
+        for input in &mut self.inputs {
+            input
+                .hover
+                .take_if(|(_, hit)| self.control.ready_callback(hit).is_none());
+        }
         self.callbacks
             .captured
             .retain(|s, _| self.control.callback_pending(s));
         wake
     }
+}
 
+impl Notified {
     fn deliver(
         &mut self,
+        control: &mut WaylandControl,
         delivery: Delivery,
         at: Instant,
         timer: Option<schedule::Timer>,
         now: Instant,
         wake: &mut Option<Instant>,
     ) {
-        let last =
-            self.callbacks.history.get_mut(&delivery.surface).expect(
-                "Callback delivery requires the notification state created during scheduling",
-            );
         if at > now {
-            last.timer = timer;
+            self.timer = timer;
             *wake = Some(wake.map_or(at, |prev| prev.min(at)));
             return;
         }
-        let Delivery {
-            surface,
-            hovered,
-            ticks,
-            copy,
-            selection,
-        } = delivery;
-        let sent = self.control.finish_idle_callbacks(&surface);
-        last.timer = None;
-        last.until = selection.map(|(q, _)| q);
-        last.sample = sent
-            .zip(selection)
+        let sent = control.finish_idle_callbacks(&delivery.surface);
+        self.timer = None;
+        self.until = delivery.selection.map(|(q, _)| q);
+        self.sample = sent
+            .zip(delivery.selection)
             .map(|(sent, (q, period))| (sent, q + period));
-        last.ticks = ticks;
-        last.copy = copy;
-        if hovered {
-            for input in &mut self.inputs {
-                if input.hover.as_ref().is_some_and(|(_, hit)| hit == &surface) {
-                    input.hover = None;
-                }
-            }
-        }
+        self.ticks = delivery.ticks;
+        self.copy = delivery.copy;
     }
 }

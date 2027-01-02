@@ -2,7 +2,7 @@ use crate::{
     Snapshot,
     runtime::{Options, Reload},
 };
-use axial_config::{Config, Ime, Scheduling, Theme};
+use axial_config::{Config, Ime, Theme};
 use axial_core::ShaderId;
 use axial_renderer::{FADE_SHADER, GRID_SHADER, ShaderSource};
 use axial_wm::{AxialWm, Shaders};
@@ -30,11 +30,7 @@ pub fn prepare(
     use_saved_outputs: bool,
 ) -> Result<(Config, Candidate, Reload), Box<dyn Error>> {
     // Validate the complete candidate before keeping the live subset.
-    let Resolved {
-        candidate,
-        single_seat_apps,
-        ..
-    } = resolve(&next)?;
+    let resolved = resolve(&next)?;
     crate::check_keymap(&next.keyboard)?;
     let mut restart = Vec::new();
     let mut changed = Vec::new();
@@ -42,7 +38,7 @@ pub fn prepare(
         ($($key:ident),+) => {$(
             if current.$key != next.$key {
                 restart.push(stringify!($key));
-                next.$key = current.$key.clone();
+                next.$key.clone_from(&current.$key);
             }
         )+};
     }
@@ -106,28 +102,20 @@ pub fn prepare(
         rd_server,
         keyboard
     );
-    if next.shaders != current.shaders || candidate.shaders != shaders {
+    if next.shaders != current.shaders || resolved.candidate.shaders != shaders {
         changed.push("shaders");
     }
     let report = Reload {
-        single_seat_apps,
+        single_seat_apps: resolved.single_seat_apps,
         changed,
         restart,
         warning: None,
-        scheduling: scheduling(&next, use_saved_outputs),
+        scheduling: next.scheduling(use_saved_outputs),
         thumbnail_fps: next.thumbnail_fps,
         mcp: next.capture && next.mcp,
         rd_server: next.rd_server,
     };
-    Ok((next, candidate, report))
-}
-
-fn scheduling(config: &Config, use_saved_outputs: bool) -> Scheduling {
-    let mut schedule = config.scheduling();
-    if !use_saved_outputs {
-        schedule.outputs.clear();
-    }
-    schedule
+    Ok((next, resolved.candidate, report))
 }
 
 pub fn apply(config: &Config, options: &mut Options) -> Result<Candidate, Box<dyn Error>> {
@@ -140,7 +128,7 @@ pub fn apply(config: &Config, options: &mut Options) -> Result<Candidate, Box<dy
         options.gpu.clone_from(&config.gpu);
     }
     let use_saved_outputs = options.use_saved_outputs();
-    options.scheduling = scheduling(config, use_saved_outputs);
+    options.scheduling = config.scheduling(use_saved_outputs);
     options.physical_seats.clone_from(&config.physical_seats);
     for (name, order) in &config.subpixel {
         use axial_config::display::Subpixel::*;
@@ -202,9 +190,7 @@ struct Resolved {
 }
 
 fn resolve(config: &Config) -> Result<Resolved, Box<dyn Error>> {
-    config.validate_colors()?;
-    config.mcp_defaults.validate()?;
-    axial_config::validate_physical_seats(&config.physical_seats)?;
+    config.validate_shared()?;
     if config.shell.first().is_some_and(|s| s.trim().is_empty())
         || config.shell.iter().any(|s| s.contains('\0'))
     {
@@ -213,9 +199,6 @@ fn resolve(config: &Config) -> Result<Resolved, Box<dyn Error>> {
     if config.shell.is_empty() && !config.shell_helpers.is_empty() {
         return Err("shell_helpers requires a shell command".into());
     }
-    let shell_helpers = executables("shell_helpers", &config.shell_helpers)?;
-    let clipboard_helpers = executables("clipboard_helpers", &config.clipboard_helpers)?;
-    let single_seat_apps = executables("single_seat_apps", &config.single_seat_apps)?;
     if config.gpu.as_ref().is_some_and(|node| !node.is_absolute()) {
         return Err("gpu requires an absolute DRM node path".into());
     }
@@ -245,11 +228,11 @@ fn resolve(config: &Config) -> Result<Resolved, Box<dyn Error>> {
         return Err("rd_server requires capture: true".into());
     }
     Ok(Resolved {
-        candidate: candidate(config)?,
-        shell_helpers,
-        clipboard_helpers,
-        single_seat_apps,
+        shell_helpers: executables("shell_helpers", &config.shell_helpers)?,
+        clipboard_helpers: executables("clipboard_helpers", &config.clipboard_helpers)?,
+        single_seat_apps: executables("single_seat_apps", &config.single_seat_apps)?,
         rotations,
+        candidate: candidate(config)?,
     })
 }
 
