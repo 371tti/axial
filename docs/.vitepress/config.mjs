@@ -116,10 +116,10 @@ export default defineConfig({
     jp: { label: '日本語', lang: 'ja', link: '/jp/', themeConfig: {
       docFooter: { prev: '前へ', next: '次へ' }, returnToTopLabel: '先頭へ',
       sidebar: sidebar('jp'), outlineTitle: 'このページ', sidebarMenuLabel: '目次',
-      nav: [{ text: '目次', link: '/jp/' }, { text: 'キー早見表', link: '/jp/reference/keys/' }]
+      nav: [{ text: '目次', link: '/jp/' }, { text: 'キー早見表', link: '/jp/reference/keys/' }, { text: '不具合報告', link: '/jp/troubleshooting/report/' }]
     } },
     en: { label: 'English', lang: 'en', link: '/en/', themeConfig: {
-      sidebar: sidebar('en'), nav: [{ text: 'Contents', link: '/en/' }, { text: 'Keys', link: '/en/reference/keys/' }]
+      sidebar: sidebar('en'), nav: [{ text: 'Contents', link: '/en/' }, { text: 'Keys', link: '/en/reference/keys/' }, { text: 'Report a bug', link: '/en/troubleshooting/report/' }]
     } }
   },
   themeConfig: {

@@ -14,6 +14,7 @@
 | [キー早見表](jp/reference/keys.md) | [Key reference](en/reference/keys.md) |
 | [API を選ぶ](jp/api/overview.md) | [Choose an API](en/api/overview.md) |
 | [症状から調べる](jp/troubleshooting/problems.md) | [Troubleshoot](en/troubleshooting/problems.md) |
+| [不具合報告と診断ログ](jp/troubleshooting/report.md) | [Report a bug](en/troubleshooting/report.md) |
 | [開発と検証](jp/development/contributing.md) | [Build and contribute](en/development/contributing.md) |
 
 ## 更新手順

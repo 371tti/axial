@@ -1,6 +1,6 @@
 # Troubleshooting by symptom
 
-[Contents](../index.md)
+[Contents](../index.md) · [Bug reports and diagnostic logs](report.md)
 
 Locate the last successful step. For startup, check configuration, GPU, then physical output. For input, check the seat, app and IME. For RD, check authentication, video and input in order.
 
@@ -13,26 +13,11 @@ journalctl --user -b -g 'axial|Xwayland|portal'
 
 ## Unexpected exit
 
-After returning to the login screen, sign in and run `axial report`. Look for the panic message and backtrace under `[panic]` or the session failure under `[session-error]`. A successful session leaves previous errors intact. Match the incident time to the log. Times ending in `Z` are UTC.
+If the login screen reappears, sign in, run `axial report` and [find the incident by time](report.md#find-the-incident).
 
 A forced exit or GPU hang may leave no report. Check `coredumpctl list` and `journalctl -k -b -g 'Xid|GPU|oom-kill'`. Use `-b -1` for the previous boot if you restarted the machine.
 
 If only the game closed, check its logs. For Minecraft Java Edition, inspect `logs/latest.log` and `crash-reports/` in the affected profile before launching it again.
-
-## Attach diagnostics to an issue
-
-```sh
-axial report
-axial report -o axial-report.txt
-```
-
-Preview the report with the first command. The second creates a new file readable only by you. If Axial cannot start, run the commands from a TTY as the same user. Nothing is uploaded automatically.
-
-The report includes the OS, kernel, CPU, memory, GPUs and drivers, startup display modes and settings, and recent events. Incident records also include memory usage and thread counts. Repeated sections refer to the first copy. `[Current environment]` describes the system when you ran the command.
-
-**Check the file for private paths, messages and backtrace details before attaching it.** The exporter replaces your home path with `$HOME`. Avoid sharing the full SDDM log, which can contain output from other apps.
-
-Axial keeps the current and previous physical sessions and the latest headless session in `${XDG_STATE_HOME:-$HOME/.local/state}/axial/`. Each backend retains its latest panic and session error separately.
 
 ## Login and display
 
@@ -72,5 +57,3 @@ Wayland GTK 3 can reuse an in-process clipboard owner. Try a separate destinatio
 | Before connection | Compare [versions, keys and UDP port](../integrations/rd.md). Greeter and user RD have separate keys and accounts |
 | After listing views | Use `--probe --viewport NAME` for a control response and first decode. On a green Windows display, update and compare the `D3D11 AV1` log with the image |
 | Japanese input | If the Windows half/full-width toggle works only once, switch through the shell. For punctuation, check layouts. For failures during physical lock, report Fcitx5 D-Bus and Wayland paths separately |
-
-Include version, GPU and driver, resolution and Hz, seat, the shortest reproduction, expected and actual results and logs from that time. [Known issues](../../../todo.md)
