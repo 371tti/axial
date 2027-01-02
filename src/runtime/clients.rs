@@ -457,6 +457,7 @@ impl Clients {
                     }
                     stop = true;
                 } else if !status.success() {
+                    log::warn!(target: "axial.report", "client {pid} exited with {status}");
                     eprintln!("client {pid} exited with {status}");
                 }
             }

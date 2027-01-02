@@ -87,6 +87,7 @@ impl Notifications {
     }
 
     fn send(&mut self, title: &'static str, body: String, warning: Option<Weak<Warning>>) {
+        log::warn!(target: "axial.report", "{title}");
         eprintln!("axial: {title}: {body}");
         // YAML diagnostics can include lines of the user's configuration.
         let body = body

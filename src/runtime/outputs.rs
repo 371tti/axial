@@ -23,7 +23,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 if is_device_lost(e.as_ref()) {
                     return Err(e);
                 }
-                eprintln!("axial: skipping unavailable {}: {e}", port.name);
+                crate::diagnostics::warn(format_args!("unavailable output {}: {e}", port.name));
             }
         }
         Ok(())
@@ -89,6 +89,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
     }
 
     fn disconnect_output(&mut self, i: usize, screen: &mut Screen) {
+        log::warn!(target: "axial.report", "output {i} disconnected");
         self.control.disconnect_output(i);
         self.controls.stop_captures(Some(i), "output disconnected");
         self.desktop.outputs[i].connected = false;
@@ -182,7 +183,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 }
                 // Keep the scanout queued until a real flip arrives.
                 flip.deadline = None;
-                eprintln!("axial: output {i} disconnected with an outstanding flip");
+                crate::diagnostics::warn(format_args!(
+                    "output {i} disconnected with an outstanding flip"
+                ));
                 self.revoke_flip(i, screen);
             }
             // A replacement panel can have identical timings and a different pixel order.
@@ -213,12 +216,18 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     Err(e) if is_device_lost(e.as_ref()) => {
                         return Err(format!("GPU lost while reconfiguring output {i}: {e}").into());
                     }
-                    Err(e) => eprintln!("axial: output {i} mode change failed: {e}"),
+                    Err(e) => {
+                        crate::diagnostics::warn(format_args!(
+                            "output {i} mode change failed: {e}"
+                        ));
+                    }
                 }
             }
             if !self.desktop.outputs[i].connected
                 && let Some(mode) = kms.connected_mode(i)
             {
+                log::warn!(target: "axial.report", "output {i} reconnected: {}x{} {} mHz",
+                    mode.width, mode.height, mode.refresh_millihz);
                 self.control.reconnect_output(i, mode)?;
                 screen.mode = mode;
                 if let Some(flip) = &mut screen.flip {

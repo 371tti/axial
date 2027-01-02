@@ -10,6 +10,8 @@ axial --check-config --config ./config.yaml
 axial --headless 1280x720 --hz 60 --duration 10
 ```
 
+`axial report [-o FILE]` displays [diagnostics for a bug report](../troubleshooting/problems.md#attach-diagnostics-to-an-issue). Use `-o` or `--output` to save a new file.
+
 ## Options
 
 | Option | Effect |

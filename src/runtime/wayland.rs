@@ -79,7 +79,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                 }
                 WlEvent::X11Ready => {
                     if let Err(e) = self.clients.connect_xim() {
-                        eprintln!("axial: connecting XIM: {e}");
+                        crate::diagnostics::warn(format_args!("connecting XIM: {e}"));
                     }
                 }
                 WlEvent::X11Stopped => {
@@ -122,7 +122,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                             if is_device_lost(error.as_ref()) {
                                 return Err(error);
                             }
-                            eprintln!("axial: cannot import DMA-BUF: {error}");
+                            crate::diagnostics::warn(format_args!(
+                                "cannot import DMA-BUF: {error}"
+                            ));
                         }
                     }
                 }

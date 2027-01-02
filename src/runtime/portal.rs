@@ -143,7 +143,7 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
                     .as_mut()
                     .expect("Global shortcut dispatch requires the registered portal connection");
                 if let Err(error) = portal.dispatch(&mut rt.clients, rt.control.locked()) {
-                    eprintln!("axial: global shortcuts disabled: {error}");
+                    crate::diagnostics::warn(format_args!("global shortcuts disabled: {error}"));
                     portal.cancel_dialogs(&mut rt.clients);
                     rt.portal = None;
                     return Ok(PostAction::Remove);

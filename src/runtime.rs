@@ -253,6 +253,13 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
         Signal::SIGHUP,
         Signal::SIGCHLD,
     ])?;
+    let _diagnostics = desktop.then(crate::diagnostics::begin);
+    log::info!(target: "axial.startup",
+        "Xwayland={} RD={} MCP={} capture={} screencopy={} physical_seats={} agents={} shaders={} stats={} stats_csv={} scheduling={:?} margin_us={}",
+        options.xwayland, options.rd_server.is_some(), options.mcp, options.capture,
+        options.screencopy, options.physical_seats.len(), options.agents.len(),
+        options.shaders.len(), options.stats, options.stats_csv.is_some(),
+        options.scheduling.mode, options.scheduling.margin_us);
     let mut event_loop = EventLoop::<Runtime<W>>::try_new()?;
     let handle = event_loop.handle();
     let mut screens = Vec::new();
@@ -409,6 +416,11 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
     for display in additional {
         rt.add_screen(&mut screens, display)?;
     }
+    for (i, screen) in screens.iter().enumerate() {
+        let mode = screen.mode;
+        log::info!(target: "axial.startup", "Output {i}: {}x{} {} mHz transform={:?}",
+            mode.width, mode.height, mode.refresh_millihz, rt.control.output_transform(i));
+    }
     rt.desktop.thumbnail_fps = options.thumbnail_fps;
     rt.scheduling = options.scheduling;
     for (screen, config) in screens
@@ -507,6 +519,10 @@ pub fn run<W: WindowManager<crate::Snapshot> + 'static>(
             reload,
         )
     })();
+    if result.is_err() && desktop {
+        // Snapshot before dropping the renderer, clients and DRM devices.
+        crate::diagnostics::capture_resources();
+    }
     let result = if let Some(mut login) = rt.greeter.take() {
         finish(result, login.shutdown(), "greeter")
     } else {
@@ -807,7 +823,7 @@ impl Retry {
         if self.attempts >= MAX_ATTEMPTS {
             return Err(failure.into());
         }
-        eprintln!("axial: {failure}, retrying");
+        crate::diagnostics::warn(format_args!("{failure}, retrying"));
         self.after = Some(Instant::now() + RETRY_DELAY);
         Ok(())
     }

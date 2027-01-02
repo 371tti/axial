@@ -13,11 +13,26 @@ journalctl --user -b -g 'axial|Xwayland|portal'
 
 ## Unexpected exit
 
-If the login screen reappears, compare the time of the exit with the reports in `${XDG_STATE_HOME:-$HOME/.local/state}/axial/`. Once the desktop runtime starts, `last-session-error.log` records returned errors. `last-panic.log` records the Rust panic message and backtrace. Each file retains the most recent report, even after a successful session.
+After returning to the login screen, sign in and run `axial report`. Look for the panic message and backtrace under `[panic]` or the session failure under `[session-error]`. A successful session leaves previous errors intact. Match the incident time to the log. Times ending in `Z` are UTC.
 
 A forced exit or GPU hang may leave no report. Check `coredumpctl list` and `journalctl -k -b -g 'Xid|GPU|oom-kill'`. Use `-b -1` for the previous boot if you restarted the machine.
 
 If only the game closed, check its logs. For Minecraft Java Edition, inspect `logs/latest.log` and `crash-reports/` in the affected profile before launching it again.
+
+## Attach diagnostics to an issue
+
+```sh
+axial report
+axial report -o axial-report.txt
+```
+
+Preview the report with the first command. The second creates a new file readable only by you. If Axial cannot start, run the commands from a TTY as the same user. Nothing is uploaded automatically.
+
+The report includes the OS, kernel, CPU, memory, GPUs and drivers, startup display modes and settings, and recent events. Incident records also include memory usage and thread counts. Repeated sections refer to the first copy. `[Current environment]` describes the system when you ran the command.
+
+**Check the file for private paths, messages and backtrace details before attaching it.** The exporter replaces your home path with `$HOME`. Avoid sharing the full SDDM log, which can contain output from other apps.
+
+Axial keeps the current and previous physical sessions and the latest headless session in `${XDG_STATE_HOME:-$HOME/.local/state}/axial/`. Each backend retains its latest panic and session error separately.
 
 ## Login and display
 

@@ -10,6 +10,8 @@ axial --check-config --config ./config.yaml
 axial --headless 1280x720 --hz 60 --duration 10
 ```
 
+`axial report [-o FILE]` は[不具合報告用の診断ログ](../troubleshooting/problems.md#issue-に診断ログを添付する)を表示します。`-o` または `--output` で新しいファイルに保存できます。
+
 ## 起動オプション
 
 | オプション | 効果 |

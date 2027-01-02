@@ -123,6 +123,12 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Operation {
+    /// Show local diagnostics to review before sharing a bug report
+    Report {
+        /// Save to a new, private text file instead of stdout
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
     /// Host a foreground login screen as greetd's unprivileged default session
     Greeter(greeter::GreeterArgs),
     /// About Axial and the project
@@ -163,6 +169,7 @@ fn main() -> ExitCode {
 fn start() -> Result<()> {
     let args = Args::parse();
     match args.operation {
+        Some(Operation::Report { output }) => return diagnostics::report(output.as_deref()),
         Some(Operation::Greeter(greeter)) => return greeter.run(),
         Some(Operation::Info { .. } | Operation::Settings { .. }) => {
             use std::os::unix::process::CommandExt;
@@ -255,10 +262,22 @@ fn start() -> Result<()> {
         }
         Ok((config, label))
     };
-    let (mut config, label) = load(explicit)?;
+    if !args.check_config {
+        diagnostics::install_panic_hook(options.headless.is_some());
+    }
+    // YAML and shader diagnostics can include arbitrary source lines. Keep them on stderr.
+    let config_failed = || {
+        if !args.check_config {
+            diagnostics::session_error(
+                "Configuration failed. Run axial --check-config for details.",
+            );
+        }
+    };
+    let (mut config, label) = load(explicit).inspect_err(|_| config_failed())?;
     let use_saved_outputs = options.use_saved_outputs();
-    let config::Candidate { mut wm, shaders } =
-        config::apply(&config, &mut options).map_err(|e| format!("{label}: {e}"))?;
+    let config::Candidate { mut wm, shaders } = config::apply(&config, &mut options)
+        .inspect_err(|_| config_failed())
+        .map_err(|e| format!("{label}: {e}"))?;
     if args.check_config {
         check_keymap(&options.keyboard).map_err(|e| format!("{label}: {e}"))?;
         println!("Configuration OK ({label})");
@@ -269,7 +288,6 @@ fn start() -> Result<()> {
         Err(e) => eprintln!("axial: keeping current label style: {e}"),
     }
     options.shaders = shaders;
-    diagnostics::install_panic_hook();
     runtime::run(
         wm,
         options,
@@ -305,7 +323,7 @@ fn start() -> Result<()> {
             },
         },
     )
-    .inspect_err(|error| diagnostics::record("session-error", error))
+    .inspect_err(|error| diagnostics::session_error(error))
 }
 
 fn environment(name: &str) -> Result<Option<String>, String> {

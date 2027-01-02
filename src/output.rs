@@ -315,8 +315,11 @@ pub(super) fn open(
     }
     let display =
         best.ok_or_else(|| format!("no usable display configuration ({})", errors.join("; ")))?;
+    let gpu = display.0.display_gpu();
+    log::info!(target: "axial.startup", "KMS renderer: {} render={:?}",
+        gpu.name(), gpu.render_node().map(|d| (major(d), minor(d))));
     for error in errors {
-        eprintln!("axial: skipped GPU/output pair: {error}");
+        crate::diagnostics::warn(format_args!("skipped GPU/output pair: {error}"));
     }
     Ok(display)
 }
@@ -389,6 +392,10 @@ pub(super) fn allocate(
             let buffers = info.allocate(common, route)?;
             let [first, second] = &buffers.targets;
             let descriptors = [export(first)?, export(second)?];
+            log::info!(target: "axial.report",
+                "KMS {} DRM {}:{} via {route} GBM modifier={:#018x} pitch={} offset={}",
+                info.name, major(info.device), minor(info.device), descriptors[0].modifier,
+                descriptors[0].pitch, descriptors[0].offset);
             Ok((buffers, descriptors))
         },
     )

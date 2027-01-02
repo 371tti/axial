@@ -256,6 +256,7 @@ struct ClientState {
 impl ClientData for ClientState {
     fn disconnected(&self, client: ClientId, reason: DisconnectReason) {
         if let DisconnectReason::ProtocolError(error) = reason {
+            log::warn!(target: "axial.report", "Wayland client {client:?} disconnected: {error}");
             eprintln!("axial: Wayland client {client:?} disconnected: {error}");
         }
     }
@@ -946,6 +947,8 @@ impl WaylandControl {
         } else {
             format!("objects {objects} > {MAX_PROTOCOL_OBJECTS_PER_CLIENT}")
         };
+        log::warn!(target: "axial.report",
+            "Wayland client {client:?} pid={pid} xwayland={xwayland} limit={reason} objects={objects} wl_callback={callbacks} interfaces={counts:?}");
         handle.post_error(
             display.expect("resource limit error requires the client's wl_display@1"),
             WL_DISPLAY_NO_MEMORY,

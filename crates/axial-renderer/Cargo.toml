@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 axial-core.workspace = true
 ash = "0.38"
+log.workspace = true
 nix = { workspace = true, features = ["ioctl", "poll", "time"] }
 rspirv = "0.13"
 smallvec.workspace = true

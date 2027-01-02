@@ -13,11 +13,26 @@ journalctl --user -b -g 'axial|Xwayland|portal'
 
 ## 突然終了した
 
-ログイン画面に戻ったら、発生時刻と `${XDG_STATE_HOME:-$HOME/.local/state}/axial/` の記録を照合します。デスクトップの起動処理に入ってからのエラーは `last-session-error.log`、Rust の panic は `last-panic.log` に理由とバックトレースを残します。各ファイルは最新の 1 件です。正常終了後にも前の記録が残ります。
+ログイン画面に戻ったら、再ログイン後に `axial report` を実行します。`[panic]` は Rust の panic とバックトレース、`[session-error]` はセッションの失敗理由です。正常終了しても前の記録は残るため、発生時刻と照合してください。末尾が `Z` の時刻は UTC です。
 
 強制終了や GPU の停止では記録が残らない場合があります。`coredumpctl list` と `journalctl -k -b -g 'Xid|GPU|oom-kill'` を確認します。再起動を挟んだ場合は `-b -1` で前回の起動を調べます。
 
 ゲームだけが閉じた場合は、ゲーム側のログを確認します。Minecraft Java Edition では、プレイしたプロファイルの `logs/latest.log` と `crash-reports/` を次の起動前に確認してください。
+
+## Issue に診断ログを添付する
+
+```sh
+axial report
+axial report -o axial-report.txt
+```
+
+最初のコマンドで内容を確認します。次のコマンドは本人だけが読めるファイルを新規作成します。Axial が起動しないときは同じユーザーで TTY から実行できます。自動送信はありません。
+
+ログには OS・カーネル・CPU・メモリ、GPU とドライバー、起動時の画面モードや設定、直近のイベントが入ります。異常終了時にはメモリ使用量やスレッド数なども記録します。同じ内容は参照先を示し、採取時の環境は `[Current environment]` で区別します。
+
+**添付前にファイルを開き、パスやエラー文、バックトレースに個人情報や秘密情報が残っていないか確認してください。** ホームのパスは `$HOME` に置き換わります。子アプリの出力も混ざる SDDM のログ全体は公開しないでください。
+
+保存先は `${XDG_STATE_HOME:-$HOME/.local/state}/axial/` です。物理画面では今回と前回のセッション、ヘッドレスでは直近のセッションを残します。それぞれ最新の panic とセッションエラーを別に保持します。
 
 ## ログイン・表示
 

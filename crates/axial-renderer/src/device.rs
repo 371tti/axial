@@ -398,6 +398,12 @@ impl Gpu {
             "Axial Vulkan: {} vendor={:#06x} device={:#06x} driver={:#x} render={:?}",
             self.name, props.vendor_id, props.device_id, props.driver_version, self.render
         );
+        log::info!(target: "axial.startup", "Vulkan: {} PCI {:04x}:{:04x} API {}.{}.{} driver={} {} ({:#x}) render={:?}",
+            self.name, props.vendor_id, props.device_id, vk::api_version_major(props.api_version),
+            vk::api_version_minor(props.api_version), vk::api_version_patch(props.api_version),
+            driver.driver_name_as_c_str().unwrap_or_default().to_string_lossy(),
+            driver.driver_info_as_c_str().unwrap_or_default().to_string_lossy(),
+            props.driver_version, self.render);
         let command_usage = if driver.driver_id == vk::DriverId::NVIDIA_PROPRIETARY {
             // Odd NVIDIA workaround: SIMULTANEOUS_USE may disable a driver optimization
             // that makes vkResetCommandBuffer expensive. On an RTX 4070 SUPER (620.85.02),

@@ -483,7 +483,9 @@ impl<W: WindowManager<crate::Snapshot>> Runtime<W> {
 
     fn connect_input_method(&mut self, index: usize) {
         if let Err(error) = self.clients.connect_input_method(&mut self.control, index) {
-            eprintln!("axial: cannot connect Fcitx5 for seat {index}: {error}");
+            crate::diagnostics::warn(format_args!(
+                "cannot connect Fcitx5 for seat {index}: {error}"
+            ));
         }
     }
 

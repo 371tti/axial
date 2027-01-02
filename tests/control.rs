@@ -35,6 +35,7 @@ impl Session {
                 "bob",
                 "--capture",
             ])
+            .env("XDG_STATE_HOME", dir.path())
             .env("XDG_RUNTIME_DIR", dir.path())
             .spawn()?;
         Ok(Self(child, dir))
@@ -120,6 +121,7 @@ fn greeter_owns_an_isolated_session_until_it_exits() -> io::Result<()> {
             .args(["greeter", exit])
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home)
+            .env("XDG_STATE_HOME", home.join("state"))
             .env("XDG_RUNTIME_DIR", home)
             .env("GREETD_SOCK", socket)
             .env("DISPLAY", ":999")
@@ -137,6 +139,10 @@ fn greeter_owns_an_isolated_session_until_it_exits() -> io::Result<()> {
             assert!(Instant::now() < deadline, "Axial outlived its greeter");
             thread::sleep(Duration::from_millis(10));
         };
+        assert!(
+            !session.1.path().join("state/axial").exists(),
+            "greeter wrote desktop diagnostics"
+        );
         // An unrelated startup failure must not count as the greeter's failed exit.
         assert_eq!(
             fs::read_to_string(session.1.path().join("ready"))?.trim(),
@@ -328,6 +334,7 @@ fn idle_headless_session_retires_one_frame_without_periodic_redraw() -> io::Resu
             "--stats-csv",
         ])
         .arg(&trace)
+        .env("XDG_STATE_HOME", dir.path())
         .env("XDG_RUNTIME_DIR", dir.path())
         .env_remove("AXIAL_PRIVATE_BUS")
         .status()?;

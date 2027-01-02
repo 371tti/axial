@@ -11,6 +11,7 @@ drm = "0.14.1"
 gbm = { workspace = true, features = ["drm-support"] }
 getrandom = "0.4"
 libc = "0.2"
+log.workspace = true
 nix = { workspace = true, features = ["fs", "ioctl", "socket"] }
 rustix = { version = "1", features = ["process", "event"] }
 serde.workspace = true

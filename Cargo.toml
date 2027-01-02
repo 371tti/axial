@@ -43,6 +43,7 @@ clap = { version = "4", features = ["derive"] }
 dbus = "0.9"
 dirs = "6"
 gbm = { version = "0.18", default-features = false }
+log = "0.4"
 nix = { version = "0.31", default-features = false }
 palette = { version = "0.7", default-features = false, features = ["std"] }
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
@@ -78,6 +79,8 @@ calloop = { version = "0.14.5", features = ["signals"] }
 clap.workspace = true
 dbus.workspace = true
 dirs.workspace = true
+jiff = { version = "1", default-features = false, features = ["std"] }
+log.workspace = true
 nix = { workspace = true, features = ["fs", "inotify", "signal", "socket", "uio", "user"] }
 palette.workspace = true
 resvg = { version = "0.49", default-features = false }

@@ -1,0 +1,46 @@
+name: Bug report / 不具合報告
+description: Report a problem with Axial. 日本語でも報告できます。
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 再現手順
+      description: |
+        Include the app, steps and frequency.
+        アプリ名、操作手順、発生頻度を教えてください。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behavior / 期待した動作と実際の動作
+      description: |
+        If something closed, did only the app exit or did you return to the login screen?
+        突然終了した場合は、アプリだけが閉じたか、ログイン画面に戻ったかを教えてください。
+    validations:
+      required: true
+  - type: input
+    id: incident
+    attributes:
+      label: Date, time and time zone / 発生日時とタイムゾーン
+      placeholder: "2027-01-02 14:30 JST"
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Optional diagnostics / 診断ログ（任意）
+      description: |
+        - `axial report` — Preview / 内容を確認
+        - `axial report -o axial-report.txt` — Save / ファイルに保存
+
+        Before attaching the file or pasting an excerpt, remove personal information and secrets. Do not share the full SDDM log.
+        添付・引用の前に個人情報や秘密情報を除いてください。SDDM のログ全体は公開しないでください。
+  - type: textarea
+    id: environment
+    attributes:
+      label: Additional environment details / 動作環境の補足
+      description: |
+        Add only missing details or differences at the time of the issue, such as the affected Seat (local, RD or MCP).
+        対象の Seat（ローカル・RD・MCP）など、診断ログにない情報や発生時と異なる点だけを記入してください。
+
+        Without a report, include `axial --version`, OS, GPU and driver, resolution and refresh rate.
+        ログがない場合は `axial --version` の結果、OS、GPU、ドライバー、解像度、リフレッシュレートを教えてください。
